@@ -1,0 +1,37 @@
+name: gate
+
+# The gate this repository asks of itself: the shapes a published replica must not
+# carry, the declaration's own consistency, and the suite. Nothing is deployed —
+# there is nowhere to deploy it, and a replica that published a build would be a
+# different repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync the environment from the lock
+        run: uv sync --frozen
+
+      - name: The declaration is internally consistent
+        run: uv run python surface.py --validate
+
+      - name: No real name, address or home directory
+        run: uv run python -m unittest tests.test_replica
+
+      - name: The suite
+        run: uv run python -m unittest discover tests
