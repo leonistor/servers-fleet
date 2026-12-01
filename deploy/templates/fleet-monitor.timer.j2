@@ -1,0 +1,14 @@
+# Generated from surface.py. Hourly, and Persistent=true so a target that slept
+# through a window still posts on wake. AccuracySec=1s: the default one minute
+# of slack would let an hourly job drift off its phase.
+[Unit]
+Description=Hourly fleet monitor push
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1s
+Persistent=true
+Unit=fleet-monitor.service
+
+[Install]
+WantedBy=timers.target

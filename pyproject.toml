@@ -1,0 +1,41 @@
+[project]
+name = "servers"
+version = "0.1.0"
+description = "The declared fleet surface, the deploy files derived from it, and the verbs that observe it"
+readme = "README.md"
+# The floor is set by the dependency, not by this repository's code: it runs on
+# 3.9.6 today, but pyinfra 3.10 declares `>=3.10,<4.0`, so 3.10 is the lowest
+# interpreter the toolchain can actually be assembled on. `.python-version` pins
+# what this repository is developed on — 3.13, the interpreter Debian 13 targets
+# run, and the one `deploy/scripts/*.py` execute under.
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.162.5",
+    # Every `deploy/*.py` imports pyinfra, so its version decides how a plan is
+    # rendered and which facts are collected.
+    "pyinfra>=3.10,<4",
+    # Only the task view renders; nothing else imports it.
+    "rich>=15",
+    "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.14.0",
+    "ruff>=0.17",
+]
+
+[tool.uv]
+# Flat module layout at the repository root: `surface.py` is imported by name by
+# every deploy file, not installed as a package.
+package = false
+
+[tool.ruff]
+# `target-version` follows `requires-python`, so a rule that only exists on a
+# newer interpreter is not suggested here.
+target-version = "py310"
+
+[tool.ruff.lint]
+# Groups are selected explicitly: a bare `E` would add E501 line length, and this
+# repository writes long prose comments on purpose.
+select = ["E4", "E7", "E9", "F", "I", "B"]

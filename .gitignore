@@ -1,0 +1,10 @@
+NOTES.md
+HANDOFF.md
+.spike/
+.venv/
+__pycache__/
+*.pyc
+artifacts/
+pyinfra-debug.log
+var/
+publish.deny

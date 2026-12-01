@@ -1,0 +1,15 @@
+# Generated from surface.py — the second sender. It probes the prober's health and
+# every declared route independently, and mails directly, so losing the prober does
+# not lose the alarm.
+[Unit]
+Description=Fleet watchdog: probe the prober and every route
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=fleet-watchdog
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/fleet-watchdog check

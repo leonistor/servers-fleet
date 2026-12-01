@@ -1,0 +1,185 @@
+{
+ "backup": {
+  "check": {
+   "error": null,
+   "last_attempt": "2026-11-28T10:55:00+00:00",
+   "last_pass": "2026-11-28T10:55:00+00:00",
+   "last_result": "ok"
+  },
+  "drill": {
+   "error": null,
+   "last_attempt": "2026-11-19T10:55:00+00:00",
+   "last_pass": "2026-11-19T10:55:00+00:00",
+   "last_result": "ok",
+   "schema_objects": 148
+  },
+  "error": null,
+  "last_attempt": "2026-12-01T09:55:00+00:00",
+  "last_success": "2026-12-01T09:55:00+00:00",
+  "present": true,
+  "result": "ok",
+  "scheduled": {
+   "error": null,
+   "last_attempt": "2026-12-01T09:55:00+00:00",
+   "last_pass": "2026-12-01T09:55:00+00:00",
+   "last_result": "ok"
+  },
+  "snapshot_count": 14,
+  "snapshot_id": "0000000000000000000000000000000000000000000000000000000000000000",
+  "target": "dev.example.com"
+ },
+ "collected_at": "2026-12-01T10:15:00+00:00",
+ "disk_used_percent": 32,
+ "docker": [],
+ "docker_images": [],
+ "env_files": {
+  "/etc/fleet-monitor/push.env": "400",
+  "/etc/gatus/alerts.env": "400",
+  "/etc/gatus/tokens.env": "400"
+ },
+ "firewall": {
+  "active": true,
+  "backend": "ufw",
+  "default_incoming": "deny (incoming)",
+  "default_incoming_policy": "deny",
+  "incoming_allow": [
+   {
+    "port": 22,
+    "protocol": "tcp",
+    "source": "Anywhere"
+   },
+   {
+    "port": 80,
+    "protocol": "tcp",
+    "source": "Anywhere"
+   },
+   {
+    "port": 443,
+    "protocol": "tcp",
+    "source": "Anywhere"
+   }
+  ],
+  "probe_source": "sudo",
+  "readable": true,
+  "rules": 6
+ },
+ "git_mirror": {
+  "present": false
+ },
+ "kernel": "6.12.57+deb13-cloud-amd64",
+ "last_attempt": {
+  "at": "2026-12-01T10:15:00+00:00",
+  "error": null,
+  "ok": true
+ },
+ "listeners": [
+  {
+   "address": "0.0.0.0",
+   "port": 22,
+   "protocol": "tcp"
+  },
+  {
+   "address": "0.0.0.0",
+   "port": 80,
+   "protocol": "tcp"
+  },
+  {
+   "address": "*",
+   "port": 443,
+   "protocol": "tcp"
+  },
+  {
+   "address": "*",
+   "port": 443,
+   "protocol": "udp"
+  },
+  {
+   "address": "127.0.0.1",
+   "port": 2019,
+   "protocol": "tcp"
+  }
+ ],
+ "os": "Debian GNU/Linux 13 (trixie)",
+ "reboot_required": false,
+ "rendered_scope": {
+  "archives": [],
+  "captures": [
+   {
+    "kind": "files",
+    "path": "/etc/fleet-monitor/push.env",
+    "stop": null
+   },
+   {
+    "kind": "files",
+    "path": "/etc/gatus/alerts.env",
+    "stop": null
+   },
+   {
+    "kind": "files",
+    "path": "/etc/gatus/tokens.env",
+    "stop": null
+   },
+   {
+    "kind": "files",
+    "path": "/etc",
+    "stop": null
+   },
+   {
+    "kind": "files",
+    "path": "/srv/proposal-site/releases",
+    "stop": null
+   }
+  ],
+  "error": null,
+  "path": "/etc/fleet-backup/scope.json",
+  "read": true
+ },
+ "schema_version": 1,
+ "security": {
+  "codename": "trixie",
+  "counts": {
+   "actionable": 0,
+   "advisories": 0,
+   "applies": 0,
+   "fixed": 0,
+   "needs_review": 0,
+   "pending_security": 0,
+   "unfixed": 0,
+   "version_mismatch": 0
+  },
+  "error": null,
+  "finding_count": 0,
+  "images": "not watched",
+  "kernel": "6.12.57+deb13-cloud-amd64",
+  "last_attempt": "2026-11-29T10:55:00+00:00",
+  "last_success": "2026-11-29T10:55:00+00:00",
+  "needrestart": "ok",
+  "present": true,
+  "reboot_packages": [],
+  "result": "ok",
+  "scheduled": {
+   "error": null,
+   "last_attempt": "2026-11-29T10:55:00+00:00",
+   "last_pass": "2026-11-29T10:55:00+00:00",
+   "last_result": "ok"
+  },
+  "sources": {
+   "apt": "ok",
+   "debsecan": "ok",
+   "needrestart": "ok",
+   "unattended_upgrades": "ok"
+  },
+  "update_service": {
+   "errors": [],
+   "kept_back": [],
+   "stamp_age_days": 0.5
+  }
+ },
+ "served_hosts": [
+  "dev.example.com"
+ ],
+ "target": "dev.example.com",
+ "units": {
+  "proposal-site-site.service": "active"
+ }
+}

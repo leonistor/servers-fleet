@@ -1,0 +1,11 @@
+# Generated from surface.py. Weekly, so all data is read within about twenty weeks.
+[Unit]
+Description=Weekly fleet backup repository check
+
+[Timer]
+OnCalendar=Sun *-*-* 04:40:00
+Persistent=true
+Unit=fleet-backup-check.service
+
+[Install]
+WantedBy=timers.target

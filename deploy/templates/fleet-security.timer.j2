@@ -1,0 +1,14 @@
+# Generated from surface.py. Weekly, and Persistent=true so a target that slept
+# through the window still runs on wake. The delay keeps four targets from querying
+# the same advisory feed in the same second.
+[Unit]
+Description=Weekly fleet vulnerability watch
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=30m
+Unit=fleet-security.service
+
+[Install]
+WantedBy=timers.target

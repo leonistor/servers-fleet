@@ -1,0 +1,16 @@
+# Generated from surface.py. The mirror is a cache, not a durability tier: it
+# lives beside staging and a reinstall removes it. Scheduling it is what keeps a
+# LAN restore from serving the snapshot set frozen on the day it was first built.
+[Unit]
+Description=Fleet backup: mirror the repository onto local disk
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=fleet-backup
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/fleet-backup mirror

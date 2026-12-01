@@ -1,0 +1,16 @@
+# Generated from surface.py — the scope and thresholds live in
+# /etc/fleet-monitor/scope.json, not in this unit.
+[Unit]
+Description=Fleet monitor push (backup health and host signals)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+# Two pushes in one run. Either invocation exits 0 when its push was accepted,
+# whatever it reported, so a non-zero here means the alarm path failed — the
+# silent case this unit exists to make visible in `systemctl status`.
+ExecStart=/usr/local/bin/fleet-monitor backup
+ExecStart=/usr/local/bin/fleet-monitor host

@@ -1,0 +1,243 @@
+"""Deploy @@name@@: a release tree under `/srv/@@slug@@` and one systemd unit.
+
+Generated for @@name@@ by `onboard.py` from the project's `fleet.toml`. From here on
+this is the operator's file: edit it, and change the declaration rather than the
+values it derives from it.
+
+Where the site lives is not decided here: target, hostname and loopback port come
+from the `@@slug@@` route in `surface.ROUTES` through `project_site.py` — the same
+declaration `caddyfile.render()` turns into the `reverse_proxy` this unit must sit
+behind. The run command is the manifest's, built on the workstation with
+`@@build_command@@` (`dev` is not a build host, D16); `FLEET_ARTIFACT` points this
+file at the build.
+
+Order: refuse first, then install — a wrong host and a build that did not run are both
+parse-time refusals, answered before a single operation is built. The release id is a
+content digest, so the same build twice computes the same id and the second apply
+uploads nothing, flips nothing and restarts nothing.
+
+Run with `--limit <the route's target>`: the guard stops a fleet-wide run on the first
+other host rather than quietly skipping it. Apply `deploy/caddy.py` after this file
+when the route is new: nothing is publicly reachable until the proxy is rendered.
+
+It does not prune old releases: a deletion here would be a declared data path removed
+without an archive, and `retire.py` is the only thing that deletes one.
+"""
+
+import shlex
+
+from pyinfra import host
+from pyinfra.operations import files, server, systemd
+
+import project_site
+
+# The declaration decides the target and the port; the manifest decides the command.
+SLUG = "@@slug@@"
+TARGET = project_site.target(SLUG)
+PORT = project_site.port(SLUG)
+
+if host.name != TARGET:
+    raise SystemExit(
+        f"@@slug@@ deploys only on {TARGET}, the target its route declares (this run "
+        f"is on {host.name}); run with --limit {TARGET}"
+    )
+
+# The artifact check names the missing member, because the unit's first start is not
+# where a half-built release should be discovered.
+ARTIFACT = project_site.artifact_root(SLUG)
+RELEASE = project_site.release_id(SLUG, ARTIFACT)
+RELEASE_DIR = project_site.release_path(SLUG, RELEASE)
+CURRENT = project_site.current(SLUG)
+UNIT = project_site.unit_name(SLUG)
+USER = project_site.service_user(SLUG)
+print(f"@@slug@@: release {RELEASE} from {ARTIFACT}")
+
+# A system account with no shell, home at the release root. Nothing logs in as this
+# user, and `create_home=False` keeps a login directory from appearing beside a path
+# the declaration does not name.
+server.group(
+    name="Create the @@slug@@ group",
+    group=USER,
+    system=True,
+    _sudo=True,
+)
+
+server.user(
+    name="Create the @@slug@@ system user",
+    user=USER,
+    group=USER,
+    system=True,
+    shell="/usr/sbin/nologin",
+    home=project_site.root(SLUG),
+    create_home=False,
+    ensure_home=False,
+    _sudo=True,
+)
+
+# The paths come from `project_site` rather than from this file: one copy of a layout
+# is what keeps the deploy and the capture scope (`backup_scope.py`) agreeing.
+files.directory(
+    name="Create the release root",
+    path=project_site.root(SLUG),
+    user=USER,
+    group=USER,
+    mode="755",
+    _sudo=True,
+)
+
+files.directory(
+    name="Create the releases directory",
+    path=project_site.releases(SLUG),
+    user=USER,
+    group=USER,
+    mode="755",
+    _sudo=True,
+)
+
+# Every member the build must contain: a directory is synced, a file is put. The
+# list comes from the manifest through project_site, so a project that ships three
+# members is one declaration rather than three lines a hand-edit can lose. The loop
+# runs here, on the Mac, where the build is — never on the target.
+for member in project_site.artifact_members(SLUG):
+    source = ARTIFACT / member
+    if source.is_dir():
+        files.sync(
+            name=f"Install {member} into the release",
+            src=str(source),
+            dest=f"{RELEASE_DIR}/{member}",
+            user=USER,
+            group=USER,
+            mode="644",
+            dir_mode="755",
+            delete=True,
+            add_deploy_dir=False,
+            _sudo=True,
+        )
+    else:
+        files.put(
+            name=f"Install {member} into the release",
+            src=str(source),
+            dest=f"{RELEASE_DIR}/{member}",
+            user=USER,
+            group=USER,
+            mode="644",
+            _sudo=True,
+        )
+
+# `files.sync` creates the release directory itself as root, because the parent it
+# makes is not one of the files it chowns: a write into that directory at deploy time
+# needs the ownership settled here rather than inherited from whichever ran first.
+files.directory(
+    name="Hand the release directory to the service user",
+    path=RELEASE_DIR,
+    user=USER,
+    group=USER,
+    mode="755",
+    _sudo=True,
+)
+
+# A release that imports its dependencies needs them installed inside it, as the
+# service user, before anything flips onto it. A failed install stops the run here:
+# pyinfra aborts on a failing command unless `_ignore_errors` is set, and nothing
+# here sets it. The stamp is written after success only, so a retry repeats the
+# install rather than trusting a partial node_modules. No `_sudo`: `runuser` drops
+# to the service user, and the release directory is already theirs.
+if project_site.install_command(SLUG):
+    server.shell(
+        name="Install the release's dependencies as the service user",
+        commands=[
+            f"""
+set -eu
+release={RELEASE_DIR}
+if [ -f "$release/.installed" ]; then
+    echo "@@slug@@: dependencies already installed in $release"
+    exit 0
+fi
+cd "$release"
+runuser -u {USER} -- /bin/sh -c {shlex.quote(project_site.install_command(SLUG))}
+touch "$release/.installed"
+chown {USER}:{USER} "$release/.installed"
+echo "@@slug@@: installed dependencies in $release"
+"""
+        ],
+    )
+
+# The flip reports a change only when the symlink points somewhere else, which is
+# what gates the restart below and makes a re-apply of the same release a no-op.
+CURRENT_LINK = files.link(
+    name="Point current at the release",
+    path=CURRENT,
+    target=RELEASE_DIR,
+    symbolic=True,
+    user=USER,
+    group=USER,
+    _sudo=True,
+)
+
+# The command in the unit is the manifest's, run with systemd's PATH and a shell
+# wrapper, so a bare `node` or `python3` resolves the way the project expects.
+# Pinning the runtime belongs in this unit, once there is a version to pin: the
+# absolute interpreter path goes in ExecStart and the shell wrapper goes away. The
+# runbook carries that as a TODO rather than pretending the scaffold pins anything.
+UNIT_FILE = files.template(
+    name=f"Render {UNIT}",
+    src=project_site.unit_template(),
+    dest=project_site.unit_path(SLUG),
+    mode="644",
+    _sudo=True,
+    # The prefixed variable names never collide with the operation's own `user`,
+    # `group` and `mode` arguments, so every one of them reaches the template.
+    **project_site.unit_variables(SLUG),
+)
+
+systemd.daemon_reload(
+    name="Reload systemd only when the unit changed",
+    _sudo=True,
+    _if=lambda: UNIT_FILE.did_change(),
+)
+
+systemd.service(
+    name=f"Enable and start {UNIT}",
+    service=UNIT,
+    running=True,
+    enabled=True,
+    _sudo=True,
+)
+
+systemd.service(
+    name=f"Restart {UNIT} when the release or the unit changed",
+    service=UNIT,
+    restarted=True,
+    _sudo=True,
+    _if=lambda: CURRENT_LINK.did_change() or UNIT_FILE.did_change(),
+)
+
+# A unit that is `active` but whose target never bound is the failure mode this deploy
+# runs on: poll the loopback on the manifest's `verify` path and fail unless it answers
+# the status the manifest declares, printing what it got instead.
+server.shell(
+    name=f"Confirm the site answers @@verify_status@@ on loopback :{PORT}",
+    commands=[
+        f"""python3 - <<'PY'
+import sys, time, urllib.request
+
+url = "http://127.0.0.1:{PORT}"
+path = "@@verify_path@@"
+want = @@verify_status@@
+deadline = time.time() + 30
+last = None
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen(url + path, timeout=2) as response:
+            print("@@slug@@:", url + path, "answered HTTP", response.status)
+            sys.exit(0 if response.status == want else 1)
+    except Exception as exc:  # not bound yet, or a status other than `want`
+        last = exc
+        time.sleep(1)
+print("@@slug@@: did not get", want, "from", url + path, "within 30s:", last, file=sys.stderr)
+sys.exit(1)
+PY
+"""
+    ],
+    _sudo=True,
+)

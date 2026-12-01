@@ -1,0 +1,216 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    /* The dashboard is a surface of values, not of prose: mono for every
+       measurement, so a tag, a port and a byte count line up on the decimal. */
+    --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+    --color-invert-foreground: var(--invert-foreground);
+    --color-invert: var(--invert);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-warning: var(--warning);
+    --color-info-foreground: var(--info-foreground);
+    --color-info: var(--info);
+    --color-success-foreground: var(--success-foreground);
+    --color-success: var(--success);
+    --color-destructive-foreground: var(--destructive-foreground);
+
+    /* The fleet's own information design, expressed once (design D-4).
+       The console names the same five in ui/src/styles.css; this app keeps
+       its own copy of the tokens and does not invent a second palette. */
+    --color-contra: var(--contra);
+    --color-silent: var(--silent);
+    --color-degraded: var(--degraded);
+    --color-ok: var(--ok);
+    --color-mirror: var(--mirror);
+}
+
+/* The console's surface, so the two apps read as one family, and the fleet's
+   five hues. The dashboard has no light mode: an operator reads this daily. */
+:root,
+.dark {
+    color-scheme: dark;
+
+    --background: #0b0c0e;
+    --foreground: #ebe9e4;
+    --card: #121419;
+    --card-foreground: #ebe9e4;
+    --popover: #121419;
+    --popover-foreground: #ebe9e4;
+    --primary: #ebe9e4;
+    --primary-foreground: #0b0c0e;
+    --secondary: #171a21;
+    --secondary-foreground: #ebe9e4;
+    --muted: #171a21;
+    --muted-foreground: #7b8290;
+    --accent: #1e222a;
+    --accent-foreground: #ebe9e4;
+    --destructive: #ff6b5e;
+    --destructive-foreground: #0b0c0e;
+    --border: #242832;
+    --input: #323847;
+    --ring: #8fd0ff;
+    --chart-1: #6fd39b;
+    --chart-2: #a996f5;
+    --chart-3: #e9b453;
+    --chart-4: #5fbdb4;
+    --chart-5: #ff6b5e;
+    --radius: 0.5rem;
+    --sidebar: #121419;
+    --sidebar-foreground: #ebe9e4;
+    --sidebar-primary: #ebe9e4;
+    --sidebar-primary-foreground: #0b0c0e;
+    --sidebar-accent: #1e222a;
+    --sidebar-accent-foreground: #ebe9e4;
+    --sidebar-border: #242832;
+    --sidebar-ring: #8fd0ff;
+    --success: #6fd39b;
+    --success-foreground: #6fd39b;
+    --info: #a996f5;
+    --info-foreground: #a996f5;
+    --warning: #e9b453;
+    --warning-foreground: #e9b453;
+    --invert: #ebe9e4;
+    --invert-foreground: #0b0c0e;
+
+    /* The five the fleet draws with. A word is always printed beside one of
+       these; the colour repeats the word and never replaces it. */
+    --contra: #ff6b5e;
+    --silent: #a996f5;
+    --degraded: #e9b453;
+    --ok: #6fd39b;
+    --mirror: #5fbdb4;
+
+    /* The console's edge palette, kept as it is there: routing, a copy into
+       the only durable store, the mirror's teal, and the faint thread a
+       subject hangs by. */
+    --edge-routes: #8d96a6;
+    --edge-capture: #7b8394;
+    --edge-mirror: #5fbdb4;
+    --edge-runs-on: #7b8394;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    /* A very slight lift in the middle of the page: an operator's screen is
+       a dark room, and a flat field of #0b0c0e reads as a hole. */
+    background-image:
+      radial-gradient(120rem 60rem at 50% -20rem, rgb(143 208 255 / 0.05), transparent 60%),
+      radial-gradient(80rem 40rem at 100% 0%, rgb(255 107 94 / 0.035), transparent 55%);
+    background-attachment: fixed;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+
+@layer components {
+  /* The topology's edges and their labels live in flow coordinates, above the
+     cards, so a label is never covered by a node and never depends on the
+     renderer's own routing. */
+  .topology-edge-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .topology-chip {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: color-mix(in oklab, var(--card) 92%, transparent);
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 1.25;
+    white-space: nowrap;
+    color: var(--muted-foreground);
+  }
+
+  .topology-chip-mirror {
+    border-color: color-mix(in oklab, var(--mirror) 45%, transparent);
+    color: var(--mirror);
+  }
+}
+
+@layer utilities {
+  /* A row whose declaration and observation disagree carries the fleet's
+     disagreement colour as a rule on its first cell — the console draws the
+     same thing as an outline, and a rule keeps the values readable. */
+  tbody[data-slot="data-grid-table-body"] tr:has([data-disagreement="yes"]) > td:first-child {
+    box-shadow: inset 3px 0 0 0 var(--contra);
+  }
+
+  /* A pair that was never observed is an absence, and the console draws an
+     absence with a dashed outline. A disagreement is solid.
+
+     These live in the utilities layer, not the components one, because a
+     utility that touches the same border (`divide-*` sets `border-color` on
+     every side) would otherwise paint the rule over. The rule has to win. */
+  [data-verdict="match"] {
+    border-inline-start: 2px solid transparent;
+  }
+
+  [data-verdict="unknown"] {
+    border-inline-start: 2px dashed var(--silent);
+  }
+
+  [data-verdict="differs"] {
+    border-inline-start: 2px solid var(--contra);
+    background: color-mix(in oklab, var(--contra) 8%, transparent);
+  }
+}

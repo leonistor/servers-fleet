@@ -1,0 +1,17 @@
+# Generated from surface.py — the repository list lives in
+# /etc/fleet-git/scope.json, not in this unit.
+[Unit]
+Description=Mirror the declared GitHub repositories into the git home
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ git_user }}
+Group={{ git_user }}
+WorkingDirectory={{ git_home }}
+# The token is read by systemd and exposed only to this service; the git user
+# never holds a readable copy, and no environment file carries it.
+LoadCredential=github.token:{{ token_path }}
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart={{ runner }}

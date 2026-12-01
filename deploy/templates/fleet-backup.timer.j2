@@ -1,0 +1,13 @@
+# Generated from surface.py. Persistent=true because staging.example sleeps: a missed
+# window runs on wake instead of being skipped.
+[Unit]
+Description=Daily fleet backup capture
+
+[Timer]
+OnCalendar=*-*-* {{ hour }}:20:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=fleet-backup.service
+
+[Install]
+WantedBy=timers.target

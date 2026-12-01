@@ -1,0 +1,18 @@
+# Generated from surface.py. Weekly, on Sunday: the fleet's data is small, the
+# object store already carries every snapshot, and a weekly copy keeps the
+# holder's array quiet between runs instead of spinning it for a copy nothing
+# reads. Persistent=true so a missed window runs on wake rather than being
+# skipped. 08:10, not the mirror's 07:10: the two must never overlap, and a copy
+# taken an hour after the night's pushes reads a settled repository rather than
+# racing one.
+[Unit]
+Description=Fleet backup: weekly durable copy refresh
+
+[Timer]
+OnCalendar=Sun *-*-* 08:10:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=fleet-second-copy.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+# Generated from surface.py. Daily, and Persistent=true because staging sleeps;
+# AccuracySec=1s so the run does not drift an hour off its phase.
+[Unit]
+Description=Daily git mirror refresh
+
+[Timer]
+OnCalendar=*-*-* 04:30
+AccuracySec=1s
+Persistent=true
+Unit=fleet-git-mirror.service
+
+[Install]
+WantedBy=timers.target

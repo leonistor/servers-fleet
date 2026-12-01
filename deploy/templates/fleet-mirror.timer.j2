@@ -1,0 +1,13 @@
+# Generated from surface.py. Runs after the fleet's push window so the mirror
+# holds the night's snapshots before anyone needs them.
+[Unit]
+Description=Fleet backup: daily mirror refresh
+
+[Timer]
+OnCalendar=*-*-* 07:10:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=fleet-mirror.service
+
+[Install]
+WantedBy=timers.target

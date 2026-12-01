@@ -1,0 +1,15 @@
+# The weekly positive signal. It is sent even when nothing is wrong, so an empty
+# inbox means "healthy" rather than "delivery is broken" — the two are otherwise
+# indistinguishable through a channel that can be muted by one stray click.
+[Unit]
+Description=Fleet watchdog: send the weekly digest
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=fleet-watchdog
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/fleet-watchdog digest

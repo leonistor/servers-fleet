@@ -1,0 +1,19 @@
+# Generated from surface.py. This is the fleet's durability tier, not the LAN
+# cache: the mirror beside staging is expected to be lost in a reinstall, while
+# this copy lives on the holder's own array and is what a restore reads when the
+# object store is gone. It reads the object store and writes only to its own
+# disk: the bucket's versioning is what bounds what the fleet's one key can
+# destroy, so the target needs no second credential.
+[Unit]
+Description=Fleet backup: pull the repository onto the durable copy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=fleet-backup
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/fleet-backup second-copy

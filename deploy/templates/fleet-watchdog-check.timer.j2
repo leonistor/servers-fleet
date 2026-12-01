@@ -1,0 +1,15 @@
+# Every five minutes, tightly. This is the second vantage over the same routes the
+# prober checks, not a second copy of it. Persistent=true so a target that slept
+# through a window runs the missed check on wake instead of skipping it — that is
+# the staging lesson, applied wherever a target might be off.
+[Unit]
+Description=Run the fleet watchdog check every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=1s
+Persistent=true
+Unit=fleet-watchdog-check.service
+
+[Install]
+WantedBy=timers.target

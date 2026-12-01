@@ -1,0 +1,14 @@
+# Generated from surface.py.
+[Unit]
+Description=Fleet backup repository check
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=fleet-backup
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/fleet-backup check

@@ -1,0 +1,41 @@
+# Generated for an onboarded project — edit the template, not a rendered copy.
+# One template renders every onboarded process deployment; the values come from
+# project_site.unit_variables(), and the command is the project's own manifest.
+# The unit names `current`, so a release flip needs no unit change: the symlink
+# moves and a restart is what a deploy does, not an edit here.
+[Unit]
+Description={{ service_description }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User={{ service_user }}
+Group={{ service_group }}
+WorkingDirectory={{ service_working_directory }}
+# The manifest states a command ("node dist/server/entry.mjs"), not an interpreter,
+# and systemd does not read a login shell's PATH. The shell wrapper is what makes a
+# bare `node` or `python3` resolve from the environment's PATH at all. Pinning
+# belongs here once there is a version to pin: put the absolute interpreter path in
+# ExecStart and delete the wrapper; nothing else in the unit changes.
+ExecStart=/bin/sh -c 'exec {{ service_exec_start }}'
+# Whole `Environment=` lines: the loopback bind and the port the route forwards to,
+# plus one pass-through per variable the manifest names. A pass-through of a variable
+# that has no value on the target is empty, not absent, so a deployment that needs a real
+# value declares an env file in `surface.ENV_FILES`, placed by hand. A value that must
+# not live in a unit is never rendered from a declaration.
+{{ service_environment }}
+Restart=always
+RestartSec=3
+# Hardening that costs nothing for a process that reads its release tree, binds an
+# unprivileged loopback port ({{ service_port }}) and writes nothing: no privilege
+# escalation, a private /tmp, and a read-only filesystem outside the unit's own
+# state. A deployment that needs to write widens exactly the one path it writes.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
