@@ -1,13 +1,16 @@
-# Generated from surface.py. Weekly, and Persistent=true so a target that slept
-# through the window still runs on wake. The delay keeps four targets from querying
-# the same advisory feed in the same second.
+# Generated from surface.py. Weekly on Monday morning, after the daily
+# unattended-upgrades window (06:00 + up to 60 min) and before the digest, so the
+# report the digest reads is today's rather than one taken before the fixes were
+# installed. Persistent=true so a target that slept through the window still runs
+# on wake. The delay keeps the targets from querying the same advisory feed in the
+# same second.
 [Unit]
 Description=Weekly fleet vulnerability watch
 
 [Timer]
-OnCalendar=weekly
+OnCalendar=Mon *-*-* 07:15:00
 Persistent=true
-RandomizedDelaySec=30m
+RandomizedDelaySec=5m
 Unit=fleet-security.service
 
 [Install]

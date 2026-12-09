@@ -31,6 +31,7 @@ target. The pick is the operator's and becomes a numbered decision in
 | `stacks.md` | the build options compared: static SPA, FastAPI + HTMX, NiceGUI, Dash; buy-don't-build table |
 | `agent-integration.md` | what "agents integration" should concretely mean: MCP surface, annotations, audit |
 | `nixopus.md` | a self-hosted deployment platform read for its feature list (2026-11-15): what to take into our five, what to skip, and the three concrete takes — not a candidate for install |
+| `kelso.md` | a single-host self-hosting platform read for its feature list **and** its admin interface (2026-12-05): eight concrete takes — finding triple, questions as data, job rows, chrome counts — and the rules worth porting without the skin |
 | `verdict.md` | the shortlist, the recommendation, and the open decisions |
 
 ## Evidence rules

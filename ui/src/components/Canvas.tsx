@@ -25,6 +25,11 @@ const STYLE: Record<EdgeKind, { stroke: string; dash?: string; width: number; ma
 
 export function Canvas({ model, fitKey, onSelect, onPaneClick }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  // The merged Targets view has a heading above the canvas and a rail below it, so
+  // the graph has less height than the console's old full-window canvas. 0.48 is the
+  // floor that keeps all six target cards visible at 1440x900; below it the reader can
+  // still pan, but the first paint does not clip a card.
+  const fitFloor = 0.48;
 
   return (
     <div className="canvas" ref={wrapRef} aria-label="Fleet topology">
@@ -34,8 +39,8 @@ export function Canvas({ model, fitKey, onSelect, onPaneClick }: Props) {
         edges={[]}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.06, minZoom: 0.7, maxZoom: 1 }}
-        minZoom={0.5}
+        fitViewOptions={{ padding: 0.06, minZoom: fitFloor, maxZoom: 1 }}
+        minZoom={0.48}
         maxZoom={1.6}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -92,7 +97,7 @@ export function Canvas({ model, fitKey, onSelect, onPaneClick }: Props) {
             </div>
           ))}
         </ViewportPortal>
-        <Refit wrapRef={wrapRef} />
+        <Refit wrapRef={wrapRef} floor={fitFloor} />
       </ReactFlow>
     </div>
   );
@@ -100,7 +105,7 @@ export function Canvas({ model, fitKey, onSelect, onPaneClick }: Props) {
 
 // The drawer takes width from the canvas. Refit whenever the canvas changes size,
 // after React Flow has measured it, so the topology stays whole.
-function Refit({ wrapRef }: { wrapRef: RefObject<HTMLDivElement | null> }) {
+function Refit({ wrapRef, floor }: { wrapRef: RefObject<HTMLDivElement | null>; floor: number }) {
   const rf = useReactFlow();
   useEffect(() => {
     const el = wrapRef.current;
@@ -108,13 +113,13 @@ function Refit({ wrapRef }: { wrapRef: RefObject<HTMLDivElement | null> }) {
     let timer = 0;
     const observer = new ResizeObserver(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => void rf.fitView({ padding: 0.06, minZoom: 0.7, maxZoom: 1, duration: 200 }), 300);
+      timer = window.setTimeout(() => void rf.fitView({ padding: 0.06, minZoom: floor, maxZoom: 1, duration: 200 }), 300);
     });
     observer.observe(el);
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [rf, wrapRef]);
+  }, [rf, wrapRef, floor]);
   return null;
 }

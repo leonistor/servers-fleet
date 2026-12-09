@@ -71,7 +71,7 @@ def plan_summary(target: str, scope: dict) -> str:
             f"security watch plan for {target} (risk {risk})",
             "  installs       debsecan (Debian main), /usr/local/bin/fleet-security, "
             "/etc/fleet-security/scope.json, fleet-security.service + .timer",
-            "  schedule       weekly, Persistent=true, up to 30 min randomized delay",
+            "  schedule       weekly, Monday 07:15 local (±5 min); Persistent=true",
             f"  watches        {watched}",
             f"  pushes         {scope['security_url']}",
             f"  staleness      {scope['limits']['max_age_days']} days, the same limit drift.py uses",

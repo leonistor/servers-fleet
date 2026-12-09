@@ -52,6 +52,18 @@ UNIT = project_site.unit_name(SLUG)
 USER = project_site.service_user(SLUG)
 print(f"@@slug@@: release {RELEASE} from {ARTIFACT}")
 
+# The manifest names the runtime versions this build was validated against, and the
+# target already carries them under /opt: the fleet installs them with the first
+# process deployment, not per project. The check runs before the first operation that
+# changes anything, so a drifted interpreter is a refusal rather than a unit that
+# starts and exits on the wrong version.
+if project_site.runtime(SLUG):
+    server.shell(
+        name="Confirm /opt carries the runtime versions the manifest pins",
+        commands=[project_site.runtime_check(SLUG)],
+        _sudo=True,
+    )
+
 # A system account with no shell, home at the release root. Nothing logs in as this
 # user, and `create_home=False` keeps a login directory from appearing beside a path
 # the declaration does not name.
@@ -142,24 +154,48 @@ files.directory(
 # here sets it. The stamp is written after success only, so a retry repeats the
 # install rather than trusting a partial node_modules. No `_sudo`: `runuser` drops
 # to the service user, and the release directory is already theirs.
-if project_site.install_command(SLUG):
+#
+# `runuser` inherits root's environment, whose HOME is root's and whose PATH lacks the
+# pinned runtimes: both are set here rather than assumed. Bun's install cache is kept
+# beside the releases, not inside one, so the captured tree stays the release.
+INSTALL = project_site.install_command(SLUG)
+if INSTALL and "bun " in INSTALL:
+    files.directory(
+        name="Create the install cache",
+        path=project_site.root(SLUG) + "/.bun-cache",
+        user=USER,
+        group=USER,
+        mode="755",
+        _sudo=True,
+    )
+if INSTALL:
+    install_env = [f"HOME={project_site.root(SLUG)}"]
+    if "bun " in INSTALL:
+        install_env.append(f"BUN_INSTALL_CACHE_DIR={project_site.root(SLUG)}/.bun-cache")
+    install_env.append(f"PATH={project_site.RUNTIME_PATH}")
     server.shell(
         name="Install the release's dependencies as the service user",
         commands=[
             f"""
 set -eu
+# pyinfra's shell is started with a minimal PATH that need not carry /usr/sbin,
+# where `runuser` lives on Debian; the child's PATH is set separately below.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 release={RELEASE_DIR}
 if [ -f "$release/.installed" ]; then
     echo "@@slug@@: dependencies already installed in $release"
     exit 0
 fi
 cd "$release"
-runuser -u {USER} -- /bin/sh -c {shlex.quote(project_site.install_command(SLUG))}
+runuser -u {USER} -- env {" ".join(install_env)} /bin/sh -c {shlex.quote(INSTALL)}
 touch "$release/.installed"
 chown {USER}:{USER} "$release/.installed"
 echo "@@slug@@: installed dependencies in $release"
 """
         ],
+        # `runuser` is root's tool: the operator connects as a sudo user, so the shell
+        # that drops to the service user is the one operation here that needs sudo.
+        _sudo=True,
     )
 
 # The flip reports a change only when the symlink points somewhere else, which is
@@ -174,11 +210,11 @@ CURRENT_LINK = files.link(
     _sudo=True,
 )
 
-# The command in the unit is the manifest's, run with systemd's PATH and a shell
-# wrapper, so a bare `node` or `python3` resolves the way the project expects.
-# Pinning the runtime belongs in this unit, once there is a version to pin: the
-# absolute interpreter path goes in ExecStart and the shell wrapper goes away. The
-# runbook carries that as a TODO rather than pretending the scaffold pins anything.
+# The unit runs the manifest's command through a shell wrapper with the fleet's
+# pinned-runtime PATH ahead of systemd's, so a bare `node` resolves to the version the
+# manifest pins — the version `project_site.runtime_check` confirmed above. An
+# absolute interpreter path in ExecStart is the next step when a deployment outgrows
+# the shared pin; nothing else in the unit changes when it does.
 UNIT_FILE = files.template(
     name=f"Render {UNIT}",
     src=project_site.unit_template(),

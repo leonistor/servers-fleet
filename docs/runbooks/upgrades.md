@@ -42,6 +42,34 @@ future plant is run, read that first: stopping the whole timer cannot isolate th
 backup message, because the 3 h host heartbeat and the 26 h backup heartbeat fail
 on the same ticker.
 
+## What the standing policy installs now
+
+Since 2026-12-01 (D15, the owner's answer to the security watch's page) the policy
+upgrades from the release archive as well as the security suite. Debian publishes a
+growing share of its security fixes as point releases in `trixie/main` — glibc, grub,
+sudo, rsync, patch — and a security-suite-only list left them unappliable forever while
+the watch reported them every week.
+
+That has three consequences an operator sees rather than infers:
+
+- **A pending reboot is the normal state between reboots.** A point release can bring a
+  kernel, and `Automatic-Reboot` stays `false`. The watch and `observe.py` report it, and
+  `deploy/reboot.py` stays the only thing that reboots. The fleet therefore owes itself a
+  reboot roughly when a point release lands, not once a year.
+- **`needrestart` restarts a service whose library changed**, at the timer's hour
+  (06:00 UTC plus the randomized delay). On the customer target that is a restart no one
+  planned, and it is the accepted cost of the decision, not a fault.
+- **There is no rollback (D5).** An upgrade the timer ran is as irreversible as one run
+  by hand; the recovery path is the rebuild and the backup.
+
+The read-back still compares the origin list exactly, so a target carrying the old
+security-only list fails the plan rather than passing quietly:
+
+```bash
+uv run python tasks.py run -- uv run pyinfra inventory.py deploy/upgrade_policy.py \
+    --limit <target> --dry        # the diff names both origin lines
+```
+
 ## The commands, as executed
 
 Every run is recorded: `tasks.py run -- …` keeps the command, the exit status and
@@ -89,6 +117,46 @@ brought it back inside three seconds, while `storefront-app.service` kept its ol
 process throughout. Both are readable from the plan only if you know which
 packages own units — the `deploy/*.py` files never restart anything, so a
 restart that does happen belongs to the package and its postinst.
+
+## The cadence: who reboots a target, and when
+
+`deploy/reboot.py` is the operator's instrument — one target, its own approval. The
+cadence is the other half: a target whose pending reboot has aged past the declared
+threshold reboots itself inside the declared window, so the 168-hour rule the pusher
+pages on becomes a backstop rather than the trigger.
+
+`surface.REBOOT` is the single place it is declared, and `uv run python
+reboot_policy.py` prints what it renders:
+
+```
+reboot cadence
+  window      Tue 03:00–05:00 Europe/Bucharest
+  threshold   120h behind the kernel, before the 168h rule the pusher pages on
+  order       staging.example 03:00 · dev.example.com 03:15 · apps.example.com 03:30 · vault.example 03:45
+  excluded    home.example — no pusher and no route…; storefront.example.com — a customer target…
+```
+
+The timer carries the zone (`OnCalendar=Tue *-*-* 03:15:00 Europe/Bucharest`), so a
+target whose clock is UTC still fires at the operator's 03:15 and daylight saving
+moves it correctly. `storefront.example.com` has no timer at all; `deploy/reboot_schedule.py`
+refuses to give it one rather than trusting the operator to remember the `--limit`.
+
+**Reading a decline.** The runner prints its decision to the journal on every run:
+
+```
+ssh <target> 'journalctl -u fleet-reboot -n 5 --no-owner -o cat'
+```
+
+Four answers, and three of them are normal: `no pending reboot`, `pending 20h,
+threshold is 120h`, `this target rebooted 4h ago, inside the cooldown`. The fourth
+is the one that matters — `this target is already reporting a problem` — and it
+means the pusher is already failing that target's host predicates; fix those, and
+the next window reboots it. The last decision is also recorded in
+`/var/lib/fleet-reboot/state.json`.
+
+**Pausing a target.** `sudo systemctl mask fleet-reboot.timer` stops the cadence on
+that target until it is unmasked; nothing else reads the timer. Do that before a
+maintenance window you are working inside, and unmask after.
 
 ## The reboot instrument
 

@@ -377,6 +377,49 @@ class SecurityStatus(unittest.TestCase):
         self.assertEqual(got["counts"]["unfixed"], 3529)
 
 
+class ImagewatchStatus(unittest.TestCase):
+    """The imagewatch's record, read the same way the security one is."""
+
+    DOCUMENT = (
+        '{"target": "staging.example",\n'
+        ' "last_attempt": "2026-11-11T03:12:04+00:00",\n'
+        ' "last_success": "2026-11-11T03:12:41+00:00",\n'
+        ' "result": "ok",\n'
+        ' "trivy_version": "v0.77.0",\n'
+        ' "counts": {"fixed": 1, "needs_review": 2, "actionable": 1},\n'
+        ' "scheduled": {"last_attempt": "2026-11-11T03:12:04+00:00",\n'
+        '               "last_result": "ok"}}'
+    )
+
+    def test_parses_a_full_document(self):
+        got = facts.ImagewatchStatus().process(self.DOCUMENT.splitlines())
+        self.assertTrue(got["present"])
+        self.assertEqual(got["result"], "ok")
+        self.assertEqual(got["trivy_version"], "v0.77.0")
+        self.assertEqual(got["counts"]["fixed"], 1)
+        self.assertEqual(got["scheduled"]["last_result"], "ok")
+
+    def test_absent_file_is_not_an_error(self):
+        self.assertEqual(facts.ImagewatchStatus().process([]), {"present": False})
+
+    def test_malformed_json_falls_back(self):
+        self.assertEqual(
+            facts.ImagewatchStatus().process(["{not json at all"]), {"present": False}
+        )
+
+    def test_non_object_json_falls_back(self):
+        self.assertEqual(facts.ImagewatchStatus().process(["[]"]), {"present": False})
+
+    def test_the_finding_rows_are_counted_not_copied(self):
+        document = (
+            '{"result": "ok", "counts": {"fixed": 3},'
+            ' "findings": [{"id": "CVE-1"}, {"id": "CVE-2"}, {"id": "CVE-3"}]}'
+        )
+        got = facts.ImagewatchStatus().process([document])
+        self.assertNotIn("findings", got)
+        self.assertEqual(got["finding_count"], 3)
+
+
 class GitMirrorStatus(unittest.TestCase):
     """The mirror's record, read exactly like the backup and security ones."""
 

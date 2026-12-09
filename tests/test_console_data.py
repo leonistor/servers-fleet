@@ -472,6 +472,17 @@ class FeedTest(unittest.TestCase):
         self.assertTrue(drifted["computed"])
         self.assertFalse(checked["computed"])
 
+    def test_a_task_event_names_its_run_and_a_computed_one_does_not(self):
+        # `subject` cannot say which: a mirrored task event stores its task id there,
+        # a computed transition stores the finding's subject. `run` is the one key a
+        # reader may group rows by.
+        payload = console.events_payload(self.events(), self.coverage())
+        mirrored = next(e for e in payload["events"] if e["kind"] == "task.finished")
+        computed = next(e for e in payload["events"] if e["kind"] == "drift.appeared")
+        self.assertEqual(mirrored["run"], "t1")
+        self.assertNotIn("run", computed)
+        self.assertEqual(computed["subject"], "snapshot")
+
     def test_an_empty_feed_beside_a_fresh_refresh_differs_from_a_stale_one(self):
         fresh = console.events_payload([], {**self.coverage(), "last_refresh": STAMP(0)})
         stale = console.events_payload([], {**self.coverage(), "last_refresh": STAMP(1)})

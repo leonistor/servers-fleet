@@ -1,0 +1,53 @@
+# grimoire — my bookmarks library, served from the VPS
+#
+# The fork of `goniszewski/grimoire` (repo `leonistor/grimoire`) publishes the image;
+# the fleet pulls it and never builds. The tag and the digest are both pinned: the
+# digest is what runs, and the tag is what the weekly update watch compares against
+# the fork's releases in `surface.UPDATES`.
+#
+# The app authenticates its own front door: a passkey issues a signed session cookie,
+# and a `full` integration token is the agent credential for REST and MCP. The route is
+# therefore a plain `reverse_proxy` — no verifier, no `forward_auth`, no relay. The
+# container publishes on loopback only; Caddy terminates TLS.
+#
+# State is `./data`: `littleimp.db` (the library, passkey and session key) beside
+# `media-cache` (the archived media). `surface.BACKUP` captures the database with
+# SQLite's `.backup` and the media as files, so neither needs a stop. The first start
+# writes a one-time enrolment token to `./data/enrollment-token`; the runbook reads it
+# over ssh. The daemon runs as `littleimp` in the image; `deploy/stacks.py` never
+# touches a bind mount, so `./data` must be owned by that uid before the first start.
+
+name: grimoire
+
+services:
+  grimoire:
+    image: ghcr.io/leonistor/grimoire:1.4.0-lex.2@sha256:c81ac5acc7a9e19f2467339f2e7a30d0a039ab3484a1dcbbcda21d21cbf27cd1
+    container_name: grimoire
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3210:3210"
+    volumes:
+      - ./data:/data
+    environment:
+      # The daemon listens on all interfaces inside the container; the publish above
+      # is what keeps it on loopback. `PUBLIC_ORIGIN` is the browser-facing origin:
+      # it drives WebAuthn's RP ID and CORS, so it is not optional behind the route.
+      - HOST=0.0.0.0
+      - PORT=3210
+      - DATA_DIR=/data
+      - XDG_CONFIG_HOME=/data/config
+      - HOME=/data
+      - NODE_ENV=production
+      - LOG_FORMAT=json
+      - LITTLEIMP_IN_CONTAINER=1
+      - PUBLIC_ORIGIN=https://bookmarks.example.net
+      - CORS_ORIGINS=https://bookmarks.example.net
+      - AUTH_REQUIRED=true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3210/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: local

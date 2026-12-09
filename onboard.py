@@ -163,8 +163,8 @@ def plan(project: pathlib.Path, target: str | None, host: str | None, *,
         _write(manifest_path, starter, force=False)
         print(f"wrote {manifest_path}")
         print(
-            "\nFill it in — build command, artifact members, and a [run] table if it "
-            "starts a process — then run:\n"
+            "\nFill it in — the one-line description, the build command, artifact "
+            "members, and a [run] table if it starts a process — then run:\n"
             f"  python3 onboard.py plan {project} --target <target> --host <hostname>"
         )
         return 0

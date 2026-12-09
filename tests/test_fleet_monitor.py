@@ -497,5 +497,22 @@ class DryRun(unittest.TestCase):
         self.assertNotIn("?", printed)
 
 
+class MarkedReason(unittest.TestCase):
+    """A failed run says so, so the relay does not call it a silence."""
+
+    def test_a_failure_is_marked(self):
+        self.assertEqual(runner.marked(False, "restic copy failed"),
+                         "failed: restic copy failed")
+
+    def test_a_success_is_not(self):
+        self.assertEqual(runner.marked(True, "captured"), "captured")
+
+    def test_an_empty_reason_is_left_alone(self):
+        self.assertEqual(runner.marked(False, ""), "")
+
+    def test_an_already_marked_reason_is_not_marked_twice(self):
+        self.assertEqual(runner.marked(False, "failed: boom"), "failed: boom")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,69 @@
+# filebrowser-quantum — one root, one URL, read shares and an admin write path
+#
+# Replaces the two-halves drop (D56). The app owns both the listing and the
+# upload: `/srv/files` is mounted read-write at `/files`, an anonymous share is a
+# link for one folder, and the authenticated admin UI writes into the same root.
+# There is no publish step and no second URL.
+#
+# The app config is embedded as a Compose config because `deploy/stacks.py`
+# places only `compose.yaml`, the same reason LibreChat embeds its
+# `librechat.yaml`. `http.trustProxyHeaders` is safe because the published port
+# is loopback only; Caddy is the sole entry point.
+#
+# State is `/srv/filebrowser/data` (SQLite, settings) and is captured as the
+# deployment's data. The file root is transfer content, not state, and
+# `/var/cache/filebrowser` is reproducible previews and ZIP spool. The admin
+# password is in `/srv/filebrowser/admin.env`, mode 0600, placed by the operator
+# and declared as the deployment's secret; the app reapplies it on every start.
+
+name: filebrowser-quantum
+
+configs:
+  filebrowser_config:
+    content: |
+      http:
+        port: 80
+        trustProxyHeaders: true
+        trustedProxies:
+          - "127.0.0.1"
+        externalUrl: "https://files.example.net"
+      server:
+        database:
+          path: /srv/filebrowser/data/filebrowser.db
+        cacheDir: /srv/filebrowser/cache
+        maxArchiveSize: 8
+        disableUpdateCheck: true
+        sources:
+          - path: /files
+            name: Files
+            config:
+              defaultEnabled: true
+      auth:
+        methods:
+          password:
+            enabled: true
+            signup: false
+
+services:
+  filebrowser:
+    image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable
+    container_name: filebrowser
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file:
+      - /srv/filebrowser/admin.env
+    ports:
+      - "127.0.0.1:8090:80"
+    volumes:
+      - /srv/files:/files
+      - /srv/filebrowser/data:/srv/filebrowser/data
+      - /var/cache/filebrowser:/srv/filebrowser/cache
+    configs:
+      - source: filebrowser_config
+        target: /srv/filebrowser/data/config.yaml
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s

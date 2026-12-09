@@ -1,0 +1,19 @@
+# Declared dormant on 2026-11-20 by the owner, after the AnythingLLM trial.
+#
+# Kept, not retired: the shelf's graph and vectors cost $12.40 to build and the stack
+# is the only one here that answers cross-book questions with citations from both
+# books. `deploy/stacks.py` places the compose file and stops the stack instead of
+# starting it, so this file is what keeps it down across deploys.
+#
+# Two consequences, both deliberate:
+#   - the capture in `surface.FLEET_CAPTURES` is `files`, not `quiesced`: a stopped
+#     store has no writer to quiesce, and a `quiesced` capture would start the stack
+#     on every nightly run (the runner starts what it stopped);
+#   - the LAN permit stays declared. Drift reports what listens, not what is allowed,
+#     so a dormant stack with a permit is silent — and the permit is what makes
+#     revival a single `compose start` rather than a new declaration.
+#
+# To revive: delete this file, `uv run pyinfra inventory.py deploy/stacks.py --limit
+# home.example --yes`, then change the capture back to `quiesced` with
+# `stop: compose:/srv/tools/books-rag` and re-run `deploy/backup.py`. Both steps are
+# in `docs/runbooks/books-rag.md` § Dormant.

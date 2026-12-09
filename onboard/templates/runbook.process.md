@@ -126,12 +126,14 @@ automatic one.
 Four things this deployment does not do. Each is a TODO with a decision behind it,
 and none of them is fixed by the scaffold:
 
-- **TODO — pin the runtime.** The unit runs `@@run_command@@` through a shell, with
-  systemd's PATH, because the manifest states a command and not an interpreter
-  version. Nothing on `@@target@@` is installed by this deploy, so the process runs
-  on whatever the target has. When there is a version worth pinning: install it on the
-  target (as `deploy/proposal-site.py` installs `/opt/node`), put its absolute path in the
-  unit's `ExecStart`, and drop the shell wrapper in
+- **TODO — install the runtime, don't just check it.** The manifest's `[runtime]` pins
+  are checked against `/opt` before anything changes, and the unit's `PATH` puts those
+  interpreters ahead of systemd's, so `@@run_command@@` runs on the pinned version
+  rather than on whatever the target happens to have. What this deploy does not do is
+  put them there: the fleet installs `/opt/node` and `/opt/bun` with the first process
+  deployment on a target (as `deploy/proposal-site.py` does), so a *new* target needs that
+  run first. A deployment that has outgrown the shared pin gets its absolute
+  interpreter path in the unit's `ExecStart` and drops the shell wrapper in
   `deploy/templates/project-site.service.j2`.
 - **TODO — an undeclared dependency install is a crash loop.** The release's install
   runs only when the manifest declares `run.install`. A build that imports its

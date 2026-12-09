@@ -16,7 +16,9 @@ available as JSON (`fleet-console`). This spec owns only what is the view's own 
 The dashboard SHALL render one row for every subject the declaration holds, naming its kind
 (`target`, `stack`, `app` or `instrument`), and MUST NOT derive the set of subjects from the
 observation. A subject it cannot observe SHALL read **"not observed"**, which is a state, and MUST
-NOT read as healthy, empty or zero.
+NOT read as healthy, empty or zero. A subject nothing can observe — an instrument, which has no
+observer anywhere in the fleet — SHALL read **not measured**, and that absence MUST NOT read as a
+fault.
 
 #### Scenario: A subject is added to the declaration
 
@@ -34,6 +36,12 @@ NOT read as healthy, empty or zero.
 - **WHEN** a declared subject has no observation at all
 - **THEN** its row reads "not observed", and no value is shown in place of one that was never
   collected
+
+#### Scenario: An instrument is shown
+
+- **WHEN** an instrument's row is rendered
+- **THEN** it reads not measured, carries no health word, and shows no collected value in a
+  column where nothing was collected
 
 ### Requirement: Each row presents what is declared beside what was observed
 
@@ -57,7 +65,9 @@ against the capture rendered. Where the two differ the row SHALL say so as a dis
 
 The dashboard SHALL order subjects by the fleet's health rank — `contradicted`, `silent`,
 `degraded`, `ok` — using the one rank the console computes, not a second one. A subject whose
-declaration and observation agree SHALL NOT precede one where they disagree.
+declaration and observation agree SHALL NOT precede one where they disagree. A subject with no
+health value — an instrument — SHALL sort after every subject that has one, among themselves by
+kind and then name, so an absence never outranks a disagreement.
 
 #### Scenario: A disagreeing subject and an agreeing one
 
@@ -69,6 +79,12 @@ declaration and observation agree SHALL NOT precede one where they disagree.
 - **WHEN** every subject is ok
 - **THEN** the order is stable across reloads and is not derived from the observation's arrival
   order
+
+#### Scenario: A subject nothing observes is in the list
+
+- **WHEN** the list holds an instrument beside subjects that carry a health word
+- **THEN** the instrument is placed after all of them, and its position does not change between
+  reloads
 
 ### Requirement: The dashboard offers no action
 

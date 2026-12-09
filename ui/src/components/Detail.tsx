@@ -131,7 +131,7 @@ export function Detail({ node, now, payload, detail, detailError, detailLoading,
           <div style={{ padding: '14px 18px 0' }}>
             <Callout title="Customer target · approval in words">
               This is the paying customer’s live site. Nothing changes here without your explicit approval, stated in
-              words. A plan is not approval, and each new plan needs its own.
+              words. Silence is not approval, a plan is not approval, and each new plan needs its own.
             </Callout>
           </div>
         ) : (

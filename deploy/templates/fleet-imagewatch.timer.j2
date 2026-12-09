@@ -1,0 +1,15 @@
+# Generated from surface.py. Weekly on Tuesday morning, a day after the security
+# watch's Monday slot so the two scanners do not contend on the same morning.
+# Persistent=true so a target that slept through the window still runs on wake.
+# The delay keeps the targets from pulling the same database in the same second.
+[Unit]
+Description=Weekly fleet image watch
+
+[Timer]
+OnCalendar=Tue *-*-* 07:15:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=fleet-imagewatch.service
+
+[Install]
+WantedBy=timers.target

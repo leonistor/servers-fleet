@@ -20,6 +20,8 @@ import pathlib
 import re
 import sys
 
+import stacks_decl
+
 # A target's risk class decides every policy that applies to it. Nothing may
 # key on the words "production" or "staging" — see docs/BRIEF.md, D-decisions.
 RISK_CLASSES = frozenset({"customer", "internal", "scratch"})
@@ -56,9 +58,11 @@ BACKUP_KINDS = frozenset({"sqlite", "files", "quiesced", "archive"})
 PRE_RETIREMENT_STANCES = frozenset({"required", "skip"})
 
 # How a deployment stays running. `systemd` means a unit runs it, and that unit's
-# name travels beside it in `unit`; `n/a` is for a static site nothing runs. The
-# field is never absent, because a reader cannot tell an oversight from a fact.
-SUPERVISION_KINDS = frozenset({"none", "n/a", "systemd"})
+# name travels beside it in `unit`; `compose` means the deployment's own stack file,
+# named by `stack`, is converged by the stacks deploy and kept up by Docker's restart
+# policy; `n/a` is for a static site nothing runs. The field is never absent, because
+# a reader cannot tell an oversight from a fact.
+SUPERVISION_KINDS = frozenset({"none", "n/a", "systemd", "compose"})
 
 # The methods a path handle may accept. Anything outside GET and HEAD is a write,
 # and a write must name the credential it requires.
@@ -265,7 +269,7 @@ def durable_copy_target(targets=None) -> str | None:
 
 
 def stacks_target(targets=None) -> str | None:
-    """The target that hosts the stacks, or None when the fleet has none.
+    """The default target for stacks, or None when the fleet declares none.
 
     A stack is a directory of compose files in this repository, placed on its
     target at `/srv/tools/<slug>/` and admitted by a `LAN_SERVICES` permit (D40);
@@ -274,12 +278,32 @@ def stacks_target(targets=None) -> str | None:
     read through this accessor the way the mirror and the durable copy are. A
     fleet without one is valid; two is not, because there would be two answers to
     where a stack's containers were observed.
+
+    This is a *default*, not a limit: a stack that graduates to a deployment runs
+    on that deployment's target, and `stack_target` is the accessor that answers
+    for a slug.
     """
     targets = TARGETS if targets is None else targets
     hosts = [name for name, target in targets.items() if target.get("stacks")]
     if len(hosts) > 1:
         raise InventoryError(f"more than one target declares the stacks host: {sorted(hosts)}")
     return hosts[0] if hosts else None
+
+
+def stack_target(slug: str, deployments=None, targets=None) -> str | None:
+    """Where a stack runs.
+
+    A deployment that names the stack in `stack` owns its target, and that is what
+    graduating a stack means; every other stack stays on the default stacks host.
+    One answer for the deploy, the console and the tests, because two answers would
+    be two places a stack's containers could be observed.
+    """
+    deployments = DEPLOYMENTS if deployments is None else deployments
+    targets = TARGETS if targets is None else targets
+    for deployment in deployments.values():
+        if deployment.get("stack") == slug:
+            return deployment["target"]
+    return stacks_target(targets)
 
 
 def risk_of(name: str, targets=None) -> str:
@@ -355,22 +379,12 @@ LAN_SERVICES = {
     "home.example": [
         {
             "protocol": "tcp",
-            "port": 8080,
+            "port": 3080,
             "network": "10.20.30.0/24",
-            "reason": "the notes app's HTTP listener, published directly rather than "
-                      "behind a proxy (D40): one permit per stack, and this is the first. "
-                      "It serves a single-user app behind a password, on a home LAN, with "
-                      "no certificate; a loopback bind behind an ssh tunnel would make it "
-                      "unusable from a phone, which is where it gets read.",
-        },
-        {
-            "protocol": "tcp",
-            "port": 3001,
-            "network": "10.20.30.0/24",
-            "reason": "the document chat's UI and API: one person's book shelf, queried from "
-                      "the workstation and a phone. Unauthenticated on the home LAN by D41, "
-                      "like the retrieval server beside it; the port was loopback-only while "
-                      "the stack was a trial and is published now that it was kept.",
+            "reason": "the shelf UI and its keyed API: the book chat the owner reads, and "
+                      "the surface other projects call with an Agent API key. Published "
+                      "on the home LAN by D41/D62; the admin panel beside it stays "
+                      "loopback.",
         },
         {
             "protocol": "tcp",
@@ -472,9 +486,14 @@ def is_local(name: str, targets=None) -> bool:
 # that accepts a write must name the `credential` it requires, by name only.
 #
 # A route MAY also carry `expect_status`: the probe expectation, default `== 200`.
-# It exists for a public route whose correct answer is not 200 (a file dump with
-# no index answers 404 at `/`), so the monitor does not page forever over a
-# healthy route. A 5xx still fails either way.
+# It exists for a route whose correct answer is not 200 (an object store's API
+# refuses `/`), so the monitor does not page forever over a healthy route. A 5xx
+# still fails either way.
+#
+# A route is one hostname, one target, one deployment and one upstream. A file
+# upstream is a directory served from disk; a port upstream is a loopback service
+# behind the proxy. `paths` splits a hostname by path where a second service needs
+# its own handle.
 ROUTES = [
     # storefront.example.com
     {"host": "shop.example.org", "target": "storefront.example.com", "deployment": "storefront-app",
@@ -495,11 +514,27 @@ ROUTES = [
      "upstream": {"kind": "file", "value": "/var/web/portfolio.example.org"}},
     {"host": "www.portfolio.example.org", "target": "apps.example.com", "deployment": "leonistor",
      "upstream": {"kind": "file", "value": "/var/web/portfolio.example.org"}},
-    # A dump of files with no index: `/` answering 404 is this route working, so
-    # the probe asserts "not broken" rather than "200". A 5xx is still a failure.
+    # The file sharing surface: one app over `/srv/files`, both the listing and the
+    # upload. Loopback 8090 is the proxy's upstream; the app owns shares, the admin
+    # credential and the archive cap.
     {"host": "files.example.net", "target": "apps.example.com", "deployment": "files",
-     "upstream": {"kind": "file", "value": "/var/web/files"},
-     "expect_status": "< 500"},
+     "upstream": {"kind": "port", "value": 8090}},
+
+    # The board: the app on 5173 and its object store on 9000, both loopback. The store
+    # answers `/` with a refusal (it is an S3 API, not a page), so the probe asserts
+    # "not broken" rather than 200 — the same shape `files.example.net` has.
+    {"host": "board.example.net", "target": "apps.example.com", "deployment": "board",
+     "upstream": {"kind": "port", "value": 5173}},
+    {"host": "board-files.example.net", "target": "apps.example.com", "deployment": "board",
+     "upstream": {"kind": "port", "value": 9000}, "expect_status": "< 500"},
+
+    # The bookmarks library: the fork's daemon on 3210, carrying its own credential.
+    # `/` is a 401 to a request without a browser's Accept, so the route declares the
+    # app's unauthenticated health path and both probes request it; the certificate
+    # condition is unchanged. The app is the credential — a plain reverse_proxy.
+    {"host": "bookmarks.example.net", "target": "apps.example.com",
+     "deployment": "grimoire", "upstream": {"kind": "port", "value": 3210},
+     "probe_path": "/health"},
 
     # dev.example.com — the first route rendered on this target. The name already
     # resolves, so the certificate issues on the first apply; a project subdomain
@@ -535,6 +570,8 @@ DEPLOYMENTS = {
         "exposure": "public",
         "supervision": "systemd",
         "unit": "storefront-app.service",
+        "purpose": "the customer's public catalogue: the products and services HCT "
+                   "sells, in Romanian and English",
         "note": "the unit `storefront-app.service` forks the web child on :4321 and the "
                 "admin on :3000, so stopping the unit stops the pair",
     },
@@ -544,6 +581,7 @@ DEPLOYMENTS = {
         "exposure": "public",
         "supervision": "systemd",
         "unit": "storefront-app.service",
+        "purpose": "the customer's back office: the catalogue and content HCT staff edit",
         "note": "the project's Payload CMS admin behind `next-server` on :3000, "
                 "routed under the misleading name analytics.example.com; it shares "
                 "`storefront-app.service` with the web child",
@@ -555,28 +593,91 @@ DEPLOYMENTS = {
         "shape": "static",
         "exposure": "public",
         "supervision": "n/a",
+        "purpose": "the apps project's public page, served from the target",
     },
     "leonistor": {
         "target": "apps.example.com",
         "shape": "static",
         "exposure": "public",
         "supervision": "n/a",
+        "purpose": "my own site: who I am and what I build",
     },
     "files": {
         "target": "apps.example.com",
-        "shape": "static",
+        "shape": "container",
         "exposure": "public",
-        "supervision": "n/a",
+        "supervision": "compose",
+        "stack": "filebrowser-quantum",
+        "purpose": "the file sharing surface: one root, anonymous read shares and an "
+                   "authenticated write path",
+        "note": "FileBrowser Quantum over /srv/files: one container, one root, no "
+                "publish step. The old two-halves drop (dufs plus the proxy listing) "
+                "is retired with this deployment.",
     },
-
+    "board": {
+        "target": "apps.example.com",
+        "shape": "container",
+        "exposure": "public",
+        "supervision": "compose",
+        "stack": "board",
+        "purpose": "the project board partners and customers read",
+        "note": "Kaneo with its own PostgreSQL and Silo object store: three containers, "
+                "one stack file, converged by deploy/stacks.py on this target and kept "
+                "up by docker.service and the restart policy",
+    },
+    "grimoire": {
+        "target": "apps.example.com",
+        "shape": "container",
+        "exposure": "public",
+        "supervision": "compose",
+        "stack": "grimoire",
+        "purpose": "my bookmarks library, reachable from anywhere: a passkey for me, a "
+                   "scoped integration token for agents",
+        "note": "the fork of goniszewski/grimoire: one Bun daemon serving the API and "
+                "the SPA, authenticated by the app itself. The route is a plain "
+                "reverse_proxy — the app is the credential, not `forward_auth`.",
+    },
     # --- dev.example.com
     "demo-site": {
         "target": "dev.example.com",
         "shape": "static",
         "exposure": "public",
         "supervision": "n/a",
+        "purpose": "the lab mouse: a throwaway site that proves the build, render and "
+                   "deploy loop",
         "note": "the lab mouse: a built static site installed by deploy/unpe.py from "
                 "the document root its route names, to exercise the render/deploy loop",
+    },
+}
+
+
+# What the operator runs from the workstation. An instrument is declared for one
+# reason: so the fleet's one view can show it beside the targets, stacks and apps
+# (D52, amending D49). It has no deployment, route, permit, capture or observer —
+# nothing in this repository executes it — and its absence is never a drift
+# finding. `runs_on` is the literal "workstation" or a declared target's name,
+# never a pseudo-target: a workstation in `TARGETS` would be observed, drifted and
+# expected to answer ssh, none of which is true.
+WORKSTATION = "workstation"
+
+INSTRUMENTS = {
+    "backup-dev": {
+        "runs_on": WORKSTATION,
+        "purpose": "the Mac-side copy of ~/work, taken before a project is trusted to "
+                   "the fleet's own captures",
+        "source": "~/backup-dev.sh",
+    },
+    "fleet-console": {
+        "runs_on": WORKSTATION,
+        "purpose": "the read-only projection of the declaration, the snapshots and the "
+                   "prober's statuses, served on loopback; an instrument by D51",
+        "source": "console_server.py and ui/ in this repository",
+    },
+    "book-corpus": {
+        "runs_on": WORKSTATION,
+        "purpose": "the shelf manifest, conversion and ingest that feed the librechat "
+                   "and books-rag stacks; the repository owns the corpus (D50)",
+        "source": "~/work/rag-books-set",
     },
 }
 
@@ -599,10 +700,19 @@ DATA = {
     },
     "apps-site": {"persists_state": False, "paths": []},
     "leonistor": {"persists_state": False, "paths": []},
-    "files": {
-        "persists_state": True,
-        "paths": ["/var/web/files"],
-    },
+    # The transfer surface's own state: users, shares and settings. The file root
+    # itself is transfer content, not state; a rebuild recreates it empty and the
+    # durable copy of anything in it is wherever the owner keeps it (`data-backup`,
+    # "Content that exists to be transferred").
+    "files": {"persists_state": True, "paths": ["/srv/filebrowser/data"]},
+    # One root, because the whole stack directory is the state: the database, the object
+    # store and the compose file that describes them. The env files inside it are excluded
+    # from the directory copy and captured once by `ENV_FILES`.
+    "board": {"persists_state": True, "paths": ["/srv/tools/board"]},
+    # One root: the SQLite library, the media beside it and the compose file that
+    # names the image. The auth material lives in the database, so a restore keeps
+    # the owner's passkey and the signing key — no second store, no second recovery.
+    "grimoire": {"persists_state": True, "paths": ["/srv/tools/grimoire/data"]},
     # A static site is rebuilt from its repository; the built tree on the target is an
     # artifact, not state. Stating that keeps "nothing to back up" a decision
     # rather than a path nobody declared.
@@ -625,16 +735,32 @@ BACKUP = {
     # The Payload admin shares the web app's SQLite store, so it is captured once
     # through `storefront-app` rather than taken twice or split by guesswork.
     "storefront-admin": {"shared_with": "storefront-app"},
-    "files": {
+    # The whole directory, stopped first: PostgreSQL and Silo have live writers, and one
+    # compose stop covers all three containers. The two env files are excluded from this
+    # copy so each secret is taken once — as its own `files` entry from `ENV_FILES`.
+    "board": {
         "captures": [
-            {"path": "/var/web/files", "kind": "files"},
+            {"path": "/srv/tools/board", "kind": "quiesced",
+             "stop": "compose:/srv/tools/board", "exclude": ["env", "silo.env"]},
         ],
     },
-    # Both of PocketBase's SQLite stores are captured consistently with `.backup`;
-    # the uploads beside them are copied live, with every database and WAL file
-    # excluded by glob so a torn copy never lands in the repository. The globs are
-    # deliberate: `auxiliary.db` was found in `pb_data` only after the first real
-    # capture, and an explicit list would have missed the next store the same way.
+    # The library: the database with `.backup` while the daemon runs, and the media
+    # beside it copied live. Neither needs a stop — SQLite's backup is consistent
+    # with a live writer, and the media directory is append-only. The database also
+    # holds the passkey and the session-signing key, so a restore is self-contained.
+    "grimoire": {
+        "captures": [
+            {"path": "/srv/tools/grimoire/data/littleimp.db", "kind": "sqlite"},
+            {"path": "/srv/tools/grimoire/data/media-cache", "kind": "files"},
+        ],
+    },
+    # The app's database is the state a restore cannot recreate: users, shares and
+    # settings. The file root is not captured, and the cache is reproducible.
+    "files": {
+        "captures": [
+            {"path": "/srv/filebrowser/data/filebrowser.db", "kind": "sqlite"},
+        ],
+    },
 }
 
 
@@ -659,6 +785,55 @@ SECURITY = {
         "note": "the prober; v5.38.0 is the tag deploy/monitor.py builds the "
                 "static artifact from, so the pin is the artifact's own tag",
     },
+    "kaneo": {
+        "target": "apps.example.com",
+        "feed": "repo",
+        "repo": "usekaneo/kaneo",
+        "version": "2.50.0",
+        "verify": {"kind": "docker", "image": "ghcr.io/usekaneo/kaneo:2.50.0"},
+        "nvd": "kaneo",
+        "note": "the board's app container; the database and the store are watched "
+                "through their own projects' releases, not this entry",
+    },
+    # The file sharing app: one container behind the route, pinned to a release tag
+    # and verified against the running image. Its root is transfer content; the
+    # database and the admin secret are the state that is captured.
+    "filebrowser-quantum": {
+        "target": "apps.example.com",
+        "feed": "repo",
+        "repo": "gtsteffaniak/filebrowser",
+        "version": "2.1.0-stable",
+        "verify": {"kind": "docker",
+                   "image": "ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable"},
+        "nvd": "filebrowser",
+    },
+}
+
+
+# What the weekly digest watches for a newer release: one entry per artefact, keyed
+# by the name the digest shows. A stack's pin is the tag in its `compose.yaml`,
+# read by `stacks_decl`, never a second copy here; an app pin's is its `SECURITY`
+# version and says so with `version_from`. `kaneo` is the board's stack and is
+# watched through the compose pin — its `SECURITY` entry is for the vulnerability
+# check, not a second update source. A project that publishes no releases names no
+# repository and gives the reason, so the watch reports it once instead of omitting
+# it silently.
+UPDATES = {
+    "board": {"repo": "usekaneo/kaneo"},
+    "books-rag": {"repo": "HKUDS/LightRAG"},
+    "filebrowser-quantum": {"repo": "gtsteffaniak/filebrowser"},
+    "grimoire": {"repo": "leonistor/grimoire"},
+    "librechat": {"repo": "LibreChat-AI/LibreChat"},
+    "gatus": {"repo": "TwiN/gatus", "version_from": "security"},
+}
+
+
+# The imagewatch scanner's own pin. Trivy is a program the fleet runs, not an
+# artefact it watches, so it lives outside `SECURITY` and `UPDATES`: the deploy
+# installs exactly this release tarball and the runner records the version it
+# ran in every status. A newer release is a reviewed bump, like any other pin.
+IMAGEWATCH = {
+    "trivy_version": "v0.77.0",
 }
 
 
@@ -711,14 +886,6 @@ FLEET_CAPTURES = [
     # so a copy racing a push can miss one ref, never tear history; the next run
     # catches up. The `.ssh` directory is public key material.
     {"path": GIT["home"], "kind": "files", "target": GIT["target"]},
-    # The notes app on the stacks target, captured by the path that owns each thing
-    # rather than as one directory: `zen.db` is a live SQLite writer in WAL mode, so
-    # it is taken with `.backup` and never copied as a file, and `images/` is a
-    # plain directory with no writer to quiesce. A stack is not a deployment (D40),
-    # so its state is declared here, scoped to the one target that runs it — and a
-    # stack that graduates to a deployment moves these into its own `BACKUP` entry.
-    {"path": "/srv/tools/oldzen/data/zen.db", "kind": "sqlite", "target": "home.example"},
-    {"path": "/srv/tools/oldzen/images", "kind": "files", "target": "home.example"},
     # The books target's stores: chunks, the entity graph and the vectors.
     # **`files` while the stack is dormant**, which it is by the owner's decision
     # (2026-11-20): the container is stopped, so nothing writes and nothing needs
@@ -729,13 +896,20 @@ FLEET_CAPTURES = [
     # `rag-books-set` repository on the workstation and is never captured.
     {"path": "/srv/tools/books-rag/data/rag_storage", "kind": "files",
      "target": "home.example"},
-    # The document chat's state: parsed documents, LanceDB vectors and SQLite
-    # metadata, all under one mount. Quiesced while it runs, because an ingest
-    # writes vectors continuously and a torn LanceDB is re-embedded. The shelf
-    # corpus that feeds it is prepared by the `rag-books-set` repository on the
-    # workstation (D50); nothing here converts or uploads a book.
-    {"path": "/srv/tools/anythingllm/data", "kind": "quiesced",
-     "stop": "compose:/srv/tools/anythingllm", "target": "home.example"},
+    # The corpus itself: the originals every shelf is built from, 61 files and
+    # 1.2 GB, whose only other copy is the Mac. This is the one capture that makes
+    # a workstation disk failure survivable rather than just leaving an index of
+    # the lost books. `prepared/` is excluded because it is converted markdown the
+    # `rag-books-set` instrument regenerates from these files (D50); capturing it
+    # would store a second copy of derived content.
+    {"path": "/srv/data/books", "kind": "files",
+     "exclude": ["/srv/data/books/prepared"], "target": "home.example"},
+    # The shelf UI's state: Mongo, pgvector, the uploads, the logs and the Meili index,
+    # all under one directory. Quiesced while it runs, because the app and the RAG API
+    # write continuously; the corpus that feeds it is prepared by the `rag-books-set`
+    # instrument on the workstation (D50), never here.
+    {"path": "/srv/tools/librechat/data", "kind": "quiesced",
+     "stop": "compose:/srv/tools/librechat", "target": "home.example"},
 ]
 
 
@@ -748,6 +922,11 @@ FLEET_CAPTURES = [
 ENV_FILES = {
     "storefront-app": [{"path": "/srv/storefront-app/.env", "mode": "644"}],
     "storefront-admin": [{"path": "/srv/storefront-app/.env", "mode": "644"}],
+    "board": [
+        {"path": "/srv/tools/board/env", "mode": "600"},
+        {"path": "/srv/tools/board/silo.env", "mode": "600"},
+    ],
+    "files": [{"path": "/srv/filebrowser/admin.env", "mode": "600"}],
 }
 
 
@@ -783,11 +962,12 @@ HOST_ENV_FILES = {
         # and declared by path and mode only, like every other secret here — the
         # file is also captured, so a rebuilt target does not have to be retyped.
         {"service": "books-rag", "path": "/srv/tools/books-rag/env", "mode": "600"},
-        # The document chat's environment: the same OpenRouter key, its own
-        # generated JWT and signing secrets, and the provider configuration that
-        # keeps its prompt window at the model's real size. Mode 0600 on the target;
-        # captured with the other secrets so a rebuild does not retype it.
-        {"service": "anythingllm", "path": "/srv/tools/anythingllm/env", "mode": "600"},
+        # The shelf UI's environment: the OpenRouter key, the JWT/CREDs secrets, the
+        # admin-panel session secret and the provider configuration. Named `.env`
+        # because the stacks deploy runs plain `docker compose up -d`, so only the
+        # default file is read for interpolation. Mode 0600 on the target; captured
+        # with the other secrets so a rebuild does not retype it.
+        {"service": "librechat", "path": "/srv/tools/librechat/.env", "mode": "600"},
     ],
     "vault.example": [
         # The pusher runs on every target, so this target reports its own death too.
@@ -823,6 +1003,42 @@ NO_PUSHER = {
                     "Declared rather than omitted, because a heartbeat endpoint that "
                     "never receives would page about a target that was never told to speak "
                     "(D40).",
+}
+
+
+# The reboot cadence (D50): when a target reboots itself, in what order, and how
+# old a pending reboot may get first. The apt policy never reboots (`Automatic-Reboot`
+# is false, D15) — a kernel that arrives with a point release becomes a pending reboot,
+# and the fleet decides when that becomes a running kernel rather than the packager.
+#
+# The window is stated in the operator's clock because that is the clock a person
+# plans in, and rendered with its zone attached: systemd 257 accepts
+# `OnCalendar=Tue *-*-* 03:15:00 Europe/Bucharest`, so the timer follows daylight
+# saving on a target whose own clock is UTC. Offsets are `step_minutes` apart in the
+# declared order, so no two targets reboot inside the same quarter hour.
+REBOOT = {
+    "window": {
+        "weekday": "Tue",
+        "start": "03:00",
+        "end": "05:00",
+        "zone": "Europe/Bucharest",
+        "note": "the operator's clock; targets run UTC and the timer carries the zone",
+    },
+    # Five days behind the kernel, two days and change ahead of the 168-hour rule the
+    # pusher pages on: the page becomes the backstop rather than the trigger.
+    "threshold_hours": 120,
+    "step_minutes": 15,
+    # Targets that never reboot themselves. Every other target whose risk class is
+    # `scratch` or `internal` does; a `customer` target must appear here, and
+    # `validate_reboot` refuses the declaration otherwise.
+    "excluded": {
+        "storefront.example.com": "a customer target reboots on an approved window, never "
+                                "on a timer — the contract asks for approval in words, "
+                                "and a reboot is the one step that cannot be undone",
+        "home.example": "no pusher and no route: nothing would report the target's "
+                        "absence or its return, so a reboot nobody observes is not a "
+                        "risk a timer should take",
+    },
 }
 
 
@@ -876,7 +1092,8 @@ DISPOSITIONS = {
     "apps-site": {"decision": "keep"},
     "leonistor": {"decision": "keep"},
     "files": {"decision": "keep"},
-
+    "board": {"decision": "keep", "reason": "the partner-facing board"},
+    "grimoire": {"decision": "keep", "reason": "the owner's bookmarks library"},
     # The M5 lab mouse; rebuilt from `~/work/demo-site/demo-site-web` any time.
     "demo-site": {"decision": "keep"},
 
@@ -1175,6 +1392,22 @@ def validate_routes(routes=None, targets=None) -> None:
         # `paths`: the site still serves something at `/`.
         _validate_upstream(route.get("upstream") or {}, f"route {host!r}")
 
+        # A probe path is what the prober and the second sender request. It is a
+        # path on the host, not a URL: a scheme, host, query or fragment would mean
+        # the declaration asks for a different thing than it says.
+        probe_path = route.get("probe_path")
+        if probe_path is not None:
+            if not isinstance(probe_path, str):
+                raise InventoryError(
+                    f"route {host!r} declares probe_path {probe_path!r}; it must be a string"
+                )
+            if (not probe_path.startswith("/") or "?" in probe_path
+                    or "#" in probe_path or any(ch.isspace() for ch in probe_path)):
+                raise InventoryError(
+                    f"route {host!r} declares probe_path {probe_path!r}; it must be an "
+                    "absolute path with no whitespace, query or fragment"
+                )
+
         # An expectation is a comparator and a code, so a typo cannot silently
         # become "whatever answers is fine".
         expect = route.get("expect_status")
@@ -1234,15 +1467,30 @@ def validate_deployments(deployments=None, routes=None, targets=None) -> None:
         if exposure == "absent" and count:
             raise InventoryError(f"deployment {name!r} is declared absent but has a route")
 
+    # Read last, so a route fault is still reported as the route fault: the
+    # purpose is a naming rule, and it must not stand in front of a contradiction
+    # about what exists.
+    for name, deployment in deployments.items():
+        purpose = deployment.get("purpose")
+        if not isinstance(purpose, str) or not purpose.strip():
+            raise InventoryError(
+                f"deployment {name!r} declares no purpose — a view that names an app "
+                "without saying what it is for is a list of names"
+            )
+
 
 def validate_supervision(deployments=None) -> None:
-    """Every deployment states how it stays running, and names a unit where one does.
+    """Every deployment states how it stays running, and names what provides it.
 
     The field is never absent: a reader cannot tell an oversight from a fact. A
     `systemd` deployment must name its unit, and a named unit must be `systemd`'s,
-    so the two cannot disagree about what runs the thing.
+    so the two cannot disagree about what runs the thing. A `compose` deployment
+    must name its stack and may name no unit: the stack file is what the stacks
+    deploy converges, and a unit beside it would be a second supervisor. A stack is
+    named by at most one deployment, or "where does this stack run" has two answers.
     """
     deployments = DEPLOYMENTS if deployments is None else deployments
+    owners: dict[str, str] = {}
     for name, deployment in deployments.items():
         supervision = deployment.get("supervision")
         if supervision not in SUPERVISION_KINDS:
@@ -1263,6 +1511,32 @@ def validate_supervision(deployments=None) -> None:
         if supervision == "n/a" and deployment.get("shape") == "process":
             raise InventoryError(
                 f"deployment {name!r} is a process but declares supervision 'n/a'"
+            )
+        stack = deployment.get("stack")
+        if stack is not None:
+            if not isinstance(stack, str) or not stack.strip():
+                raise InventoryError(
+                    f"deployment {name!r} names a stack that is not a non-empty string: {stack!r}"
+                )
+            if supervision != "compose":
+                raise InventoryError(
+                    f"deployment {name!r} names stack {stack!r} but its supervision is "
+                    f"{supervision!r}, not 'compose'"
+                )
+            if deployment.get("shape") != "container":
+                raise InventoryError(
+                    f"deployment {name!r} names stack {stack!r} but its shape is "
+                    f"{deployment.get('shape')!r}, not 'container'"
+                )
+            if stack in owners:
+                raise InventoryError(
+                    f"stack {stack!r} is named by both {owners[stack]!r} and {name!r}; "
+                    "one stack runs on one target"
+                )
+            owners[stack] = name
+        elif supervision == "compose":
+            raise InventoryError(
+                f"deployment {name!r} declares compose supervision but names no stack"
             )
 
 
@@ -1497,6 +1771,125 @@ def validate_security(targets=None, security=None) -> None:
                 )
 
 
+def image_tag(image: str | None) -> str | None:
+    """The tag an image reference pins, or None when it carries none.
+
+    A reference may carry a tag and a digest together
+    (`repo/name:1.2@sha256:…`): the tag is what the release watch compares and
+    the digest is the stronger pin beside it. A digest-only reference names no
+    tag to compare, and a registry port (`localhost:5000/name`) is not a tag;
+    both are None rather than a guess.
+    """
+    if not isinstance(image, str) or not image.strip():
+        return None
+    reference = image.split("@", 1)[0]
+    _, separator, tag = reference.rpartition(":")
+    if not separator or not tag or "/" in tag:
+        return None
+    return tag
+
+
+def validate_updates(updates=None, security=None, stacks=None) -> None:
+    """Every stack is watched, and every watch entry names what it compares."""
+    updates = UPDATES if updates is None else updates
+    security = SECURITY if security is None else security
+    stacks = stacks_decl.load() if stacks is None else stacks
+    if not isinstance(updates, dict):
+        raise InventoryError("UPDATES must be a mapping")
+    for name, entry in updates.items():
+        where = f"UPDATES[{name!r}]"
+        if not isinstance(name, str) or not name.strip():
+            raise InventoryError("UPDATES: every watch name must be a non-empty string")
+        if not isinstance(entry, dict):
+            raise InventoryError(f"{where}: must be a mapping")
+        repo = entry.get("repo")
+        if repo is None:
+            reason = entry.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise InventoryError(
+                    f"{where}: an artefact with no release feed needs a reason"
+                )
+        elif (
+            not isinstance(repo, str)
+            or repo.count("/") != 1
+            or not all(part.strip() for part in repo.split("/"))
+        ):
+            raise InventoryError(f"{where}: repo must be 'owner/name', got {repo!r}")
+        version_from = entry.get("version_from")
+        if version_from not in (None, "security"):
+            raise InventoryError(
+                f"{where}: version_from must be 'security' when present, "
+                f"got {version_from!r}"
+            )
+        if version_from == "security":
+            if name in stacks:
+                raise InventoryError(
+                    f"{where}: names a stack — watch it through its compose pin, not "
+                    "SECURITY, so one version has one source"
+                )
+            watched = security.get(name)
+            if (
+                not isinstance(watched, dict)
+                or not isinstance(watched.get("version"), str)
+                or not watched["version"].strip()
+            ):
+                raise InventoryError(
+                    f"{where}: version_from 'security' needs a SECURITY version"
+                )
+        else:
+            if name not in stacks:
+                raise InventoryError(
+                    f"{where}: names no stack under stacks/ — a stack entry's key is "
+                    "its slug"
+                )
+            image = stacks[name].get("image")
+            tag = image_tag(image)
+            if tag is None:
+                raise InventoryError(
+                    f"{where}: the stack image must carry a tag, got {image!r}"
+                )
+            if tag.lower() == "latest":
+                raise InventoryError(
+                    f"{where}: the stack image pins 'latest', which has no version to "
+                    "compare"
+                )
+    missing = sorted(set(stacks) - set(updates))
+    if missing:
+        raise InventoryError(
+            "UPDATES does not name every stack: " + ", ".join(missing)
+            + " — add a GitHub repo, or no repo and the reason its project has none"
+        )
+
+
+def update_pins(updates=None, security=None, stacks=None) -> list[dict]:
+    """The watched artefacts in scope order, each with the pin its declaration owns.
+
+    A stack's pin is its compose tag, an app pin's is its `SECURITY` version — the
+    same sources validation checks, so the watch cannot disagree with what is
+    deployed. `repo` is None for a project with no releases, with `reason` saying
+    why.
+    """
+    updates = UPDATES if updates is None else updates
+    security = SECURITY if security is None else security
+    stacks = stacks_decl.load() if stacks is None else stacks
+    pins = []
+    for name in sorted(updates):
+        entry = updates[name]
+        if entry.get("version_from") == "security":
+            pin = security[name]["version"]
+        else:
+            pin = image_tag(stacks[name]["image"])
+        if not isinstance(pin, str) or not pin.strip():
+            raise InventoryError(
+                f"UPDATES[{name!r}]: no pin to compare — validate the declaration"
+            )
+        item = {"name": name, "repo": entry.get("repo"), "pin": pin}
+        if entry.get("reason"):
+            item["reason"] = entry["reason"]
+        pins.append(item)
+    return pins
+
+
 def security_scope(target: str, security=None, targets=None) -> dict:
     """The watch's scope for one target, in the shape the runner reads.
 
@@ -1521,6 +1914,74 @@ def security_scope(target: str, security=None, targets=None) -> dict:
             item["nvd"] = entry["nvd"]
         entries.append(item)
     return {"target": target, "watch": entries}
+
+
+def imagewatch_scope(target: str, stacks=None, security=None, deployments=None,
+                     targets=None) -> dict:
+    """The image refs one target runs, in the shape the imagewatch runner reads.
+
+    Render-only: refs and names, no secret. Every service of each non-dormant stack
+    on the target contributes its compose image, and each `docker`-verified app pin
+    on the target contributes its verify image; a duplicate ref is listed once. A
+    dormant stack contributes nothing — its containers are stopped, so there is no
+    running layer to scan.
+    """
+    stacks = stacks_decl.load() if stacks is None else stacks
+    security = SECURITY if security is None else security
+    deployments = DEPLOYMENTS if deployments is None else deployments
+    targets = TARGETS if targets is None else targets
+    if target not in targets:
+        raise InventoryError(f"unknown target {target!r}")
+    images = []
+    seen = set()
+    for slug in sorted(stacks):
+        entry = stacks[slug] or {}
+        if entry.get("dormant"):
+            continue
+        if stack_target(slug, deployments, targets) != target:
+            continue
+        for service in entry.get("services") or []:
+            ref = (service or {}).get("image")
+            if not ref or ref in seen:
+                continue
+            seen.add(ref)
+            images.append({"name": f"{slug}/{service.get('name')}", "ref": ref})
+    for name in sorted(security):
+        entry = security[name]
+        if entry["target"] != target:
+            continue
+        verify = entry.get("verify") or {}
+        if verify.get("kind") != "docker" or not verify.get("image"):
+            continue
+        if verify["image"] in seen:
+            continue
+        seen.add(verify["image"])
+        images.append({"name": name, "ref": verify["image"]})
+    return {"target": target, "images": images}
+
+
+def validate_imagewatch(stacks=None, security=None, deployments=None,
+                        targets=None) -> None:
+    """Every image ref the watch would scan carries a tag, never `latest`,
+    and the scanner pin is a release tag."""
+    stacks = stacks_decl.load() if stacks is None else stacks
+    security = SECURITY if security is None else security
+    deployments = DEPLOYMENTS if deployments is None else deployments
+    targets = TARGETS if targets is None else targets
+    version = IMAGEWATCH.get("trivy_version")
+    if not isinstance(version, str) or not re.fullmatch(r"v\d+\.\d+\.\d+", version):
+        raise InventoryError(
+            f"IMAGEWATCH trivy_version must be 'vX.Y.Z', got {version!r}"
+        )
+    for target in sorted(targets):
+        for item in imagewatch_scope(target, stacks, security, deployments,
+                                     targets)["images"]:
+            tag = image_tag(item["ref"])
+            if tag is None or tag.lower() == "latest":
+                raise InventoryError(
+                    f"imagewatch: {item['name']!r} on {target!r} pins no tag to "
+                    f"scan, got {item['ref']!r}"
+                )
 
 
 def validate_dispositions(deployments=None, dispositions=None) -> None:
@@ -1886,6 +2347,164 @@ def validate_no_pusher(targets=None, host_env_files=None, no_pusher=None) -> Non
             )
 
 
+#: The risk classes whose targets reboot themselves. Ordered: the cheapest to lose
+#: first, so a window that goes wrong costs a scratch target before an internal one.
+REBOOT_RISK_ORDER = ("scratch", "internal")
+
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def units_for(target: str, deployments: dict | None = None) -> list[str]:
+    """The units a target's deployments declare, deduped and sorted.
+
+    Derived from `DEPLOYMENTS`, so a second supervised deployment is watched the day
+    it is declared. The customer target's two deployments share
+    `storefront-app.service`, so it appears once; the other targets declare none.
+
+    Lives here rather than in a deploy file because two of them need it and neither
+    may import the other: the pusher watches these units, and the reboot cadence
+    declines a reboot when one of them is dead.
+    """
+    deployments = DEPLOYMENTS if deployments is None else deployments
+    return sorted({
+        deployment["unit"]
+        for deployment in deployments.values()
+        if deployment["target"] == target and deployment.get("unit")
+    })
+
+
+def reboot_scheduled(targets=None, reboot=None) -> list[str]:
+    """The targets that reboot themselves, in the order they take the window.
+
+    Derived from the risk class rather than listed: a hand-written order is one
+    more place a new target has to be remembered, and `validate_reboot` refuses the
+    declaration when a target has neither a slot nor an exclusion.
+    """
+    targets = TARGETS if targets is None else targets
+    reboot = REBOOT if reboot is None else reboot
+    excluded = reboot.get("excluded") or {}
+    rank = {risk: index for index, risk in enumerate(REBOOT_RISK_ORDER)}
+    scheduled = [
+        name for name, entry in targets.items()
+        if name not in excluded and entry.get("risk") in rank
+    ]
+    return sorted(scheduled, key=lambda name: (rank[targets[name]["risk"]], name))
+
+
+def reboot_slot_minutes(name: str, targets=None, reboot=None) -> int:
+    """When inside the window this target's timer fires, in minutes after it opens."""
+    reboot = REBOOT if reboot is None else reboot
+    order = reboot_scheduled(targets=targets, reboot=reboot)
+    if name not in order:
+        raise InventoryError(
+            f"target {name!r} has no reboot slot: it is excluded, or its risk class "
+            "does not schedule one"
+        )
+    return order.index(name) * int(reboot["step_minutes"])
+
+
+def reboot_window_starts(reboot=None) -> str:
+    """The window's opening time as `HH:MM`, which every offset is measured from."""
+    reboot = REBOOT if reboot is None else reboot
+    return str(reboot["window"]["start"])
+
+
+def _minutes_of(hhmm: str) -> int:
+    hours, _, minutes = str(hhmm).partition(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def reboot_slot_clock(name: str, targets=None, reboot=None) -> str:
+    """The `HH:MM` this target's timer fires at, inside the declared window."""
+    total = _minutes_of(reboot_window_starts(reboot)) + reboot_slot_minutes(
+        name, targets=targets, reboot=reboot)
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def validate_reboot(targets=None, reboot=None) -> None:
+    """The cadence names every target, and the ones it skips say why.
+
+    Four faults: a window that cannot be parsed, an exclusion naming a target the
+    inventory does not declare, an exclusion without a reason, and a target with
+    neither a slot nor an exclusion. The last is the one this rule exists for — it
+    turns "does this target reboot itself?" into a validation error instead of a
+    discovery at 03:00.
+    """
+    targets = TARGETS if targets is None else targets
+    reboot = REBOOT if reboot is None else reboot
+
+    window = reboot.get("window") or {}
+    weekday = window.get("weekday")
+    if weekday not in _WEEKDAYS:
+        raise InventoryError(f"the reboot window's weekday {weekday!r} is not one of {_WEEKDAYS}")
+    try:
+        start, end = _minutes_of(window["start"]), _minutes_of(window["end"])
+    except (KeyError, ValueError):
+        raise InventoryError(
+            "the reboot window needs a `start` and an `end` as HH:MM"
+        ) from None
+    if not 0 <= start < end <= 24 * 60:
+        raise InventoryError(
+            f"the reboot window {window['start']}–{window['end']} does not start before it ends"
+        )
+    if not str(window.get("zone") or "").strip():
+        raise InventoryError("the reboot window names no time zone")
+    threshold = reboot.get("threshold_hours")
+    if not isinstance(threshold, int) or not 1 <= threshold <= 24 * 30:
+        raise InventoryError("the reboot threshold must be a whole number of hours, at least 1")
+    if not isinstance(reboot.get("step_minutes"), int) or reboot["step_minutes"] < 1:
+        raise InventoryError("the reboot step must be a whole number of minutes, at least 1")
+    span = (len(reboot_scheduled(targets, reboot)) - 1) * reboot["step_minutes"]
+    if span > end - start:
+        raise InventoryError(
+            f"the offsets span {span} minutes and the window is only {end - start} long"
+        )
+
+    excluded = reboot.get("excluded") or {}
+    for name, reason in excluded.items():
+        if name not in targets:
+            raise InventoryError(
+                f"the reboot cadence excludes {name!r}, which the inventory does not "
+                "declare; an exclusion with no target excuses nothing"
+            )
+        if not isinstance(reason, str) or not reason.strip():
+            raise InventoryError(
+                f"the reboot cadence excludes {name!r} without a reason — a target that "
+                "does not reboot itself has to say why"
+            )
+
+    scheduled = set(reboot_scheduled(targets, reboot))
+    for name, entry in targets.items():
+        if name in excluded or name in scheduled:
+            continue
+        raise InventoryError(
+            f"target {name!r} has no reboot slot and no exclusion: its risk class "
+            f"{entry.get('risk')!r} does not schedule one"
+            + (", and a customer reboot waits for approval in words, never for a timer"
+               if entry.get("risk") == "customer" else "")
+            + ", so say in REBOOT.excluded why it does not reboot itself"
+        )
+
+
+def validate_instruments(instruments=None, targets=None) -> None:
+    """Every instrument says where it runs and where it lives; nothing else is owed."""
+    instruments = INSTRUMENTS if instruments is None else instruments
+    targets = TARGETS if targets is None else targets
+    for name, instrument in instruments.items():
+        if not isinstance(name, str) or not name.strip():
+            raise InventoryError("an instrument needs a non-empty name")
+        for field in ("runs_on", "purpose", "source"):
+            value = instrument.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise InventoryError(f"instrument {name!r} declares no {field}")
+        # A mistyped target would render as a row pointing at nothing.
+        if instrument["runs_on"] != WORKSTATION and instrument["runs_on"] not in targets:
+            raise InventoryError(
+                f"instrument {name!r} runs on {instrument['runs_on']!r}, which is neither "
+                f"{WORKSTATION!r} nor a declared target"
+            )
+
+
 def validate(targets=None, routes=None, deployments=None) -> None:
     """Validate the whole declaration. Raises InventoryError on the first fault."""
     validate_targets(targets)
@@ -1893,20 +2512,27 @@ def validate(targets=None, routes=None, deployments=None) -> None:
     validate_routes(routes, targets)
     validate_deployments(deployments, routes, targets)
     validate_supervision(deployments)
+    validate_instruments()
     validate_data(deployments)
     validate_env_files(deployments)
     validate_host_env_files(targets)
     validate_git(targets)
     validate_dispositions(deployments)
+    validate_reboot(targets)
     validate_backup(deployments)
     validate_security(targets)
+    validate_updates()
+    validate_imagewatch()
     validate_client_sockets()
     validate_lan_services(targets)
     validate_no_pusher(targets)
 
 
 def summary() -> str:
-    lines = [f"{len(TARGETS)} targets, {len(ROUTES)} public names, {len(DEPLOYMENTS)} deployments"]
+    lines = [
+        f"{len(TARGETS)} targets, {len(ROUTES)} public names, "
+        f"{len(DEPLOYMENTS)} deployments, {len(INSTRUMENTS)} instruments"
+    ]
     for name, target in TARGETS.items():
         routes = sum(1 for r in ROUTES if r["target"] == name)
         lines.append(

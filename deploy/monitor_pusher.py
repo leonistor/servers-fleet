@@ -62,19 +62,10 @@ def push_urls(target: str) -> dict:
     }
 
 
-def units_for(target: str, deployments: dict | None = None) -> list[str]:
-    """The units a target's deployments declare, deduped and sorted.
-
-    Derived from `surface.DEPLOYMENTS` so a second supervised deployment is
-    watched the day it is declared. The customer target's two deployments share
-    `storefront-app.service`, so it appears once; the other targets declare none.
-    """
-    deployments = surface.DEPLOYMENTS if deployments is None else deployments
-    return sorted({
-        deployment["unit"]
-        for deployment in deployments.values()
-        if deployment["target"] == target and deployment.get("unit")
-    })
+# One definition, in `surface.py`: the pusher watches these units and the reboot
+# cadence declines a reboot when one of them is dead, and neither deploy file may
+# import the other.
+units_for = surface.units_for
 
 
 def scope_for(target: str) -> dict:

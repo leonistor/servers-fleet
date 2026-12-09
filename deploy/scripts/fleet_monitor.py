@@ -644,13 +644,25 @@ def post_result(url: str, token: str, success: bool, reason: str) -> int:
     return 0
 
 
+def marked(success: bool, reason: str) -> str:
+    """The reason as it travels: a failed run says so.
+
+    The prober reports one state for every `success=false`, so without the marker
+    the relay cannot tell a failed capture from a target that stopped pushing —
+    and announces both as a target that is not answering.
+    """
+    if success or not reason or reason.startswith("failed: "):
+        return reason
+    return f"failed: {reason}"
+
+
 def _report(url: str, success: bool, reason: str, *, dry_run: bool) -> int:
     """Print the decision, then either post it or say what would be posted."""
     print(f"decision: {'ok' if success else 'FAILED'} — {reason}")
     if dry_run:
         print(f"dry-run: would POST success={str(success).lower()} to {display_url(url)}")
         return 0
-    return post_result(url, load_token(), success, reason)
+    return post_result(url, load_token(), success, marked(success, reason))
 
 
 # ------------------------------------------------------------------ subcommands

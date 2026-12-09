@@ -99,6 +99,23 @@ class FleetArchive(unittest.TestCase):
             self.assertTrue(all(entry["kind"] != "archive" for entry in scope["captures"]))
 
 
+class BookCorpus(unittest.TestCase):
+    """The shelf originals are the copy the fleet must not lose; prepared is derived."""
+
+    def setUp(self):
+        self.captures = backup_scope.scope_for("home.example")["captures"]
+
+    def test_the_originals_are_a_scheduled_files_capture(self):
+        entries = [e for e in self.captures if e["path"] == "/srv/data/books"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["kind"], "files")
+        self.assertEqual(entries[0]["deployment"], "fleet")
+
+    def test_converted_markdown_is_excluded_and_nothing_else_is(self):
+        entry = next(e for e in self.captures if e["path"] == "/srv/data/books")
+        self.assertEqual(entry["exclude"], ["/srv/data/books/prepared"])
+
+
 class CustomerTarget(unittest.TestCase):
     """storefront.example.com: the live database recurs, dead stacks are archived."""
 
@@ -146,8 +163,12 @@ class InternalTargets(unittest.TestCase):
         self.paths = [entry["path"] for entry in self.scope["captures"]]
 
     def test_recurring_paths_are_present(self):
-        self.assertIn("/var/web/files", self.paths)
         self.assertIn("/etc", self.paths)
+        # The file root is transfer content, not state; the app's database is. The
+        # admin secret is captured on its own account through `ENV_FILES`.
+        self.assertNotIn("/var/web/files", self.paths)
+        self.assertIn("/srv/filebrowser/data/filebrowser.db", self.paths)
+        self.assertIn("/srv/filebrowser/admin.env", self.paths)
 
     def test_nothing_of_the_retired_stack_is_captured(self):
         self.assertFalse([p for p in self.paths if p.startswith("/srv/reminder-app")])
@@ -156,17 +177,27 @@ class InternalTargets(unittest.TestCase):
         # ride into the scope as `env` captures, so the assertion is about paths,
         # not about the presence of the deployment label.
         self.assertFalse([p for p in self.paths if p.startswith("/srv/reminder-app") and "env" in p])
+        # A secret on this target is captured only when it is declared: by a deployment's
+        # `ENV_FILES` (the board's two) or by the target's own `HOST_ENV_FILES` (the
+        # pusher and the watchdog). The retired stack's env is in neither.
+        declared = {entry["path"]
+                    for name, files in surface.ENV_FILES.items()
+                    if surface.DEPLOYMENTS[name]["target"] == "apps.example.com"
+                    for entry in files}
+        declared |= {entry["path"]
+                     for entry in surface.HOST_ENV_FILES.get("apps.example.com", [])}
         for entry in self.scope["captures"]:
             if entry["deployment"] == "env":
-                self.assertIn(entry["path"], [e["path"] for e in surface.HOST_ENV_FILES.get("apps.example.com", [])])
+                self.assertIn(entry["path"], declared)
 
 
 class EmptyTarget(unittest.TestCase):
     def test_dev_captures_etc_and_its_declared_deployment(self):
-        # `dev` is no longer a host with nothing but `/etc`: `proposal-site` persists its
-        # release tree there, and the declaration says so. Its three declared host
-        # secrets are captured too, because `HOST_ENV_FILES` is part of the scope —
-        # a key that a rebuilt target must not have to be retyped.
+        # `dev` is no longer a host with nothing but `/etc`: `proposal-site` and `zeno` each
+        # persist a release tree there, and `zeno` also declares the state directory
+        # its orders live in. Its three declared host secrets are captured too,
+        # because `HOST_ENV_FILES` is part of the scope — a key that a rebuilt target
+        # must not have to be retyped.
         scope = backup_scope.scope_for("dev.example.com")
         self.assertEqual(
             [e["path"] for e in scope["captures"]],

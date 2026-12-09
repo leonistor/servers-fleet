@@ -78,6 +78,7 @@ class Manifest:
 
     slug: str
     name: str
+    description: str
     build_command: str
     artifact: pathlib.Path
     members: tuple[str, ...]
@@ -91,7 +92,6 @@ class Manifest:
     verify_path: str = "/"
     verify_status: int = 200
     database: str | None = None
-    description: str | None = None
     data_note: str | None = None
 
     @property
@@ -186,7 +186,10 @@ def read(path: pathlib.Path | str) -> Manifest:
             f"project.slug {slug!r} must be lower-case letters, digits and hyphens"
         )
     name = _optional_string(project, "name", "project.") or slug
-    description = _optional_string(project, "description", "project.")
+    # The project's one-line answer to "what is this for": rendered as the
+    # deployment's purpose, and required because a generated entry without one
+    # would fail `surface.py --validate` after it was already written.
+    description = _string(project, "description", "project.")
 
     build_command = _string(build, "command", "build.")
     artifact_name = _string(build, "artifact", "build.")
@@ -304,6 +307,7 @@ def starter(slug: str, name: str) -> str:
 [project]
 slug = "{slug}"              # the deployment name it will be declared under
 name = "{name}"
+description = "what this project is for, in one line"   # becomes the app's purpose
 
 [build]
 command = "bun run ci"       # must exit 0 before anything leaves this target

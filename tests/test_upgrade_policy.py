@@ -35,6 +35,7 @@ APT::Periodic::AutocleanInterval "7";
 #clear Unattended-Upgrade::Origins-Pattern;
 #clear Unattended-Upgrade::Package-Blacklist;
 Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename},label=Debian";
         "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 };
 Unattended-Upgrade::Package-Blacklist {
@@ -67,6 +68,7 @@ Unattended-Upgrade::Automatic-Reboot "false";
 Unattended-Upgrade::Automatic-Reboot-Time "04:30";
 Unattended-Upgrade::Mail "root";
 Unattended-Upgrade::Origins-Pattern "";
+Unattended-Upgrade::Origins-Pattern:: "origin=Debian,codename=${distro_codename},label=Debian";
 Unattended-Upgrade::Origins-Pattern:: "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 Unattended-Upgrade::Package-Blacklist "";
 Unattended-Upgrade::Remove-Unused-Dependencies "false";

@@ -27,6 +27,7 @@ STACKS = {
         "slug": "notes",
         "path": "stacks/notes/compose.yaml",
         "dormant": False,
+        "purpose": "the notes app, written for a phone on the home LAN",
         "image": "ghcr.io/example/notes:1.0.0",
         "container": "notes",
         "ports": [8080],
@@ -35,8 +36,32 @@ STACKS = {
     },
 }
 
+# One declared app, so the app row can be read the way a stack row is.
+APPS = {
+    "shop": {
+        "target": "alpha.example",
+        "shape": "process",
+        "exposure": "internal",
+        "supervision": "none",
+        "purpose": "the shop's one-line purpose",
+    },
+}
+
 PERMITS = {"alpha.example": [{"protocol": "tcp", "port": 8080,
                               "network": "192.0.2.0/24", "reason": "the notes app"}]}
+
+# A stack that graduated: an app whose definition is the stack file, supervised by
+# Compose and joined to the container the observation records.
+GRADUATED = {
+    "kanban": {
+        "target": "alpha.example",
+        "shape": "container",
+        "exposure": "internal",
+        "supervision": "compose",
+        "stack": "notes",
+        "purpose": "the board a partner reads",
+    },
+}
 
 
 def stacks_snapshot(**overrides):
@@ -58,11 +83,11 @@ def stacks_snapshot(**overrides):
     return base
 
 
-def rows(snapshots=None, stacks=None, permits=None, now=NOW):
+def rows(snapshots=None, stacks=None, permits=None, deployments=None, now=NOW):
     return console.subjects(
         targets=STACKS_TARGETS,
         routes=[],
-        deployments={},
+        deployments={} if deployments is None else deployments,
         stacks=STACKS if stacks is None else stacks,
         lan_services=PERMITS if permits is None else permits,
         fleet_captures=[{"path": "/srv/tools/notes/data", "kind": "files",
@@ -74,6 +99,11 @@ def rows(snapshots=None, stacks=None, permits=None, now=NOW):
 
 def stack_row(snapshots=None, stacks=None, permits=None):
     return next(row for row in rows(snapshots, stacks, permits) if row["kind"] == "stack")
+
+
+def app_row(deployments=None):
+    return next(row for row in rows(deployments=APPS if deployments is None else deployments)
+                if row["kind"] == "app")
 
 
 class TheJoin(unittest.TestCase):
@@ -143,6 +173,57 @@ class TheJoin(unittest.TestCase):
         port = next(pair for pair in row["comparisons"] if pair["field"] == "port 8080")
         self.assertEqual((port["declared"], port["verdict"]), ("no permit", "differs"))
 
+    def test_a_loopback_published_port_needs_no_permit(self):
+        # The librechat row's 3001 is the admin panel: published on the target,
+        # never on the LAN, so the permit question does not apply to it.
+        stacks = {"notes": {**STACKS["notes"], "ports": [3001, 8080],
+                            "loopback_ports": [3001]}}
+        loopback = stacks_snapshot(listeners=[
+            {"address": "127.0.0.1", "port": 3001, "protocol": "tcp"},
+            {"address": "0.0.0.0", "port": 8080, "protocol": "tcp"}])
+        row = stack_row({"alpha.example": loopback}, stacks=stacks)
+        self.assertEqual(row["health"], "ok")
+        self.assertNotIn("port 3001", [pair["field"] for pair in row["comparisons"]])
+
+
+class Graduation(unittest.TestCase):
+    """A graduated stack is one subject: the app row, never a stack row too."""
+
+    def test_the_stack_row_is_gone_and_the_app_row_is_there(self):
+        subjects = rows({"alpha.example": stacks_snapshot()}, deployments=GRADUATED)
+        self.assertEqual([row["name"] for row in subjects
+                          if row["kind"] == console.STACK_KIND and row["name"] == "notes"], [])
+        apps = [row for row in subjects if row["kind"] == console.APP_KIND]
+        self.assertEqual([row["name"] for row in apps], ["kanban"])
+
+    def test_the_app_row_joins_the_stack_container(self):
+        row = next(row for row in rows({"alpha.example": stacks_snapshot()},
+                                       deployments=GRADUATED)
+                   if row["kind"] == console.APP_KIND)
+        self.assertEqual(row["stack"], "notes")
+        self.assertEqual(row["health"], "ok")
+        self.assertEqual(row["lifecycle"]["observed"], "running")
+        self.assertIn("container notes", [pair["field"] for pair in row["comparisons"]])
+
+    def test_the_app_row_carries_the_stack_cost_parts(self):
+        row = next(row for row in rows({"alpha.example": stacks_snapshot()},
+                                       deployments=GRADUATED)
+                   if row["kind"] == console.APP_KIND)
+        self.assertEqual(row["cost"]["total_bytes"], 4096 + 5_000_000 + 1024)
+        self.assertEqual(row["memory_bytes"], 2048)
+
+    def test_a_missing_container_is_contradicted_not_ok(self):
+        stopped = stacks_snapshot(docker=[], docker_read="read")
+        row = next(row for row in rows({"alpha.example": stopped}, deployments=GRADUATED)
+                   if row["kind"] == console.APP_KIND)
+        self.assertEqual(row["health"], "contradicted")
+
+    def test_an_unread_container_list_is_unknown(self):
+        unread = stacks_snapshot(docker=[], docker_read="denied")
+        row = next(row for row in rows({"alpha.example": unread}, deployments=GRADUATED)
+                   if row["kind"] == console.APP_KIND)
+        self.assertEqual(row["health"], "silent")
+
 
 class NotObserved(unittest.TestCase):
     def test_an_unobserved_target_is_a_row_and_silent_not_missing(self):
@@ -186,6 +267,25 @@ class NotObserved(unittest.TestCase):
         self.assertFalse(row["cost"]["complete"])
 
 
+class Purposes(unittest.TestCase):
+    def test_a_stack_row_carries_its_declared_purpose_verbatim(self):
+        self.assertEqual(stack_row()["purpose"], STACKS["notes"]["purpose"])
+
+    def test_an_app_row_carries_its_declared_purpose_verbatim(self):
+        self.assertEqual(app_row()["purpose"], APPS["shop"]["purpose"])
+
+    def test_no_purpose_is_derived_when_a_source_omits_it(self):
+        # A stack with no PURPOSE file and an app with no `purpose` both read None;
+        # `note` is the technical field, never a fallback for the prose.
+        stack = {"notes": {key: value for key, value in STACKS["notes"].items()
+                           if key != "purpose"}}
+        self.assertIsNone(stack_row(stacks=stack)["purpose"])
+
+        app = {key: value for key, value in APPS["shop"].items() if key != "purpose"}
+        app["note"] = "a technical note that is not a purpose"
+        self.assertIsNone(app_row(deployments={"shop": app})["purpose"])
+
+
 class TheOrderAndThePayload(unittest.TestCase):
     def test_disagreements_come_first(self):
         mixed = rows({
@@ -194,9 +294,12 @@ class TheOrderAndThePayload(unittest.TestCase):
                          "state": "running", "writable": 1, "ports": "", "memory": 1}]),
             "beta.example": snapshot(),
         })
-        ranks = [console.SEVERITY[row["health"]] for row in mixed]
+        ranks = [console.SEVERITY[row["health"]] for row in mixed
+                 if row["health"] is not None]
         self.assertEqual(ranks, sorted(ranks, reverse=True))
         self.assertEqual(mixed[0]["health"], "contradicted")
+        # The instruments carry no rank at all, so they follow the measured rows.
+        self.assertTrue(all(row["health"] is None for row in mixed[len(ranks):]))
 
     def test_every_row_carries_the_same_keys(self):
         keys = {row["kind"]: frozenset(row) for row in rows({"alpha.example": stacks_snapshot()})}
@@ -220,15 +323,54 @@ class RealDeclaration(unittest.TestCase):
 
     def test_the_real_fleet_projects_every_declared_stack(self):
         self.assertEqual(surface.stacks_target(), "home.example")
-        slugs = {row["name"] for row in self.real() if row["kind"] == "stack"}
-        self.assertEqual(slugs, set(stacks_decl.load()))
+        graduated = {deployment["stack"] for deployment in surface.DEPLOYMENTS.values()
+                     if deployment.get("stack")}
+        rows = self.real()
+        slugs = {row["name"] for row in rows if row["kind"] == "stack"}
+        self.assertEqual(slugs, set(stacks_decl.load()) - graduated)
+        # A graduated stack is one subject, and it is the app row.
+        apps = {row["name"] for row in rows if row["kind"] == "app"}
+        for name, deployment in surface.DEPLOYMENTS.items():
+            if deployment.get("stack"):
+                with self.subTest(app=name):
+                    self.assertIn(name, apps)
 
     def test_every_declared_target_is_a_subject(self):
         names = {row["name"] for row in self.real() if row["kind"] == "target"}
         self.assertEqual(names, set(surface.TARGETS))
 
-    def test_every_row_has_a_health_word_the_views_know(self):
-        self.assertTrue(all(row["health"] in console.SEVERITY for row in self.real()))
+    def test_every_measured_row_has_a_health_word_the_views_know(self):
+        measured = [row for row in self.real() if row["health"] is not None]
+        self.assertTrue(measured)
+        self.assertTrue(all(row["health"] in console.SEVERITY for row in measured))
+
+    def test_every_declared_instrument_is_a_subject(self):
+        rows = {row["name"]: row for row in self.real() if row["kind"] == "instrument"}
+        self.assertEqual(set(rows), set(surface.INSTRUMENTS))
+        for name, row in rows.items():
+            with self.subTest(instrument=name):
+                # No health word it cannot earn, and no node to select when it runs
+                # on the workstation.
+                self.assertIsNone(row["health"])
+                self.assertEqual(row["health"], None)
+                self.assertEqual(row["runs_on"], surface.INSTRUMENTS[name]["runs_on"])
+                self.assertEqual(row["target"], None)
+                self.assertEqual(row["comparisons"], [])
+                self.assertEqual(row["purpose"], surface.INSTRUMENTS[name]["purpose"])
+
+    def test_every_real_app_and_stack_row_carries_a_purpose(self):
+        subjects = [row for row in self.real()
+                    if row["kind"] in (console.APP_KIND, console.STACK_KIND)]
+        self.assertTrue(subjects)
+        for row in subjects:
+            with self.subTest(subject=row["name"]):
+                self.assertTrue(row["purpose"], row["name"])
+
+    def test_an_instrument_sorts_after_every_measured_subject(self):
+        kinds = [row["kind"] for row in self.real()]
+        first_instrument = kinds.index("instrument")
+        self.assertTrue(all(kind == "instrument" for kind in kinds[first_instrument:]))
+        self.assertTrue(any(row["health"] for row in self.real()[:first_instrument]))
 
 
 if __name__ == "__main__":

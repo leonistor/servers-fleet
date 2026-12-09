@@ -2,39 +2,39 @@
  "backup": {
   "check": {
    "error": null,
-   "last_attempt": "2026-11-28T10:55:00+00:00",
-   "last_pass": "2026-11-28T10:55:00+00:00",
+   "last_attempt": "2026-12-06T04:11:21+00:00",
+   "last_pass": "2026-12-06T04:11:21+00:00",
    "last_result": "ok"
   },
   "drill": {
    "error": null,
-   "last_attempt": "2026-11-19T10:55:00+00:00",
-   "last_pass": "2026-11-19T10:55:00+00:00",
+   "last_attempt": "2026-11-27T04:11:21+00:00",
+   "last_pass": "2026-11-27T04:11:21+00:00",
    "last_result": "ok",
    "schema_objects": 148
   },
   "error": null,
-  "last_attempt": "2026-12-01T09:55:00+00:00",
-  "last_success": "2026-12-01T09:55:00+00:00",
+  "last_attempt": "2026-12-09T03:11:21+00:00",
+  "last_success": "2026-12-09T03:11:21+00:00",
   "present": true,
   "result": "ok",
   "scheduled": {
    "error": null,
-   "last_attempt": "2026-12-01T09:55:00+00:00",
-   "last_pass": "2026-12-01T09:55:00+00:00",
+   "last_attempt": "2026-12-09T03:11:21+00:00",
+   "last_pass": "2026-12-09T03:11:21+00:00",
    "last_result": "ok"
   },
   "snapshot_count": 14,
   "snapshot_id": "0000000000000000000000000000000000000000000000000000000000000000",
   "target": "home.example"
  },
- "collected_at": "2026-12-01T10:15:00+00:00",
+ "collected_at": "2026-12-09T03:31:21+00:00",
  "disk_used_percent": 32,
  "docker": [],
  "docker_images": [],
  "env_files": {
-  "/srv/tools/anythingllm/env": "600",
-  "/srv/tools/books-rag/env": "600"
+  "/srv/tools/books-rag/env": "600",
+  "/srv/tools/librechat/.env": "600"
  },
  "firewall": {
   "active": true,
@@ -67,7 +67,7 @@
  },
  "kernel": "6.12.57+deb13-cloud-amd64",
  "last_attempt": {
-  "at": "2026-12-01T10:15:00+00:00",
+  "at": "2026-12-09T03:31:21+00:00",
   "error": null,
   "ok": true
  },
@@ -105,12 +105,12 @@
   "captures": [
    {
     "kind": "files",
-    "path": "/srv/tools/anythingllm/env",
+    "path": "/srv/tools/books-rag/env",
     "stop": null
    },
    {
     "kind": "files",
-    "path": "/srv/tools/books-rag/env",
+    "path": "/srv/tools/librechat/.env",
     "stop": null
    },
    {
@@ -119,9 +119,9 @@
     "stop": null
    },
    {
-    "kind": "quiesced",
-    "path": "/srv/tools/anythingllm/data",
-    "stop": "compose:/srv/tools/anythingllm"
+    "kind": "files",
+    "path": "/srv/data/books",
+    "stop": null
    },
    {
     "kind": "files",
@@ -129,14 +129,9 @@
     "stop": null
    },
    {
-    "kind": "sqlite",
-    "path": "/srv/tools/oldzen/data/zen.db",
-    "stop": null
-   },
-   {
-    "kind": "files",
-    "path": "/srv/tools/oldzen/images",
-    "stop": null
+    "kind": "quiesced",
+    "path": "/srv/tools/librechat/data",
+    "stop": "compose:/srv/tools/librechat"
    }
   ],
   "error": null,
@@ -160,16 +155,16 @@
   "finding_count": 0,
   "images": "not watched",
   "kernel": "6.12.57+deb13-cloud-amd64",
-  "last_attempt": "2026-11-29T10:55:00+00:00",
-  "last_success": "2026-11-29T10:55:00+00:00",
+  "last_attempt": "2026-12-07T04:11:21+00:00",
+  "last_success": "2026-12-07T04:11:21+00:00",
   "needrestart": "ok",
   "present": true,
   "reboot_packages": [],
   "result": "ok",
   "scheduled": {
    "error": null,
-   "last_attempt": "2026-11-29T10:55:00+00:00",
-   "last_pass": "2026-11-29T10:55:00+00:00",
+   "last_attempt": "2026-12-07T04:11:21+00:00",
+   "last_pass": "2026-12-07T04:11:21+00:00",
    "last_result": "ok"
   },
   "sources": {

@@ -30,9 +30,8 @@ import surface
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
 
 #: A directory no test creates: an API-only service must not want a build at all, and
-#: a test must not depend on whether this working tree happens to have a dashboard build.
+#: a test must not depend on whether this working tree happens to have an interface build.
 NO_UI = pathlib.Path(__file__).resolve().parent / "no-such-console-build"
-NO_DASHBOARD = pathlib.Path(__file__).resolve().parent / "no-such-dashboard-build"
 
 #: The reason the prober gives when the target is unreachable — the shape a failure
 #: takes, not an empty list, because nothing was asked successfully.
@@ -40,7 +39,7 @@ UNREADABLE = (None, "ssh to dev.example.com exited 255: connect timed out")
 
 
 def sources(*, snapshots=None, statuses=UNREADABLE, commit="1a2b3c4", ui_dir=NO_UI,
-            dashboard_dir=NO_DASHBOARD, now=NOW, events=None, tasks=None):
+            now=NOW, events=None, tasks=None):
     """The injected inputs, with no fleet unless a test brings one.
 
     `events` and `tasks` are left at their no-op defaults unless a test wires them, so
@@ -56,7 +55,6 @@ def sources(*, snapshots=None, statuses=UNREADABLE, commit="1a2b3c4", ui_dir=NO_
         statuses=lambda: statuses,
         declaration_commit=lambda: commit,
         ui_dir=pathlib.Path(ui_dir),
-        dashboard_dir=pathlib.Path(dashboard_dir),
         now=lambda: now,
         **extra,
     )
@@ -224,55 +222,42 @@ class InterfaceTest(unittest.TestCase):
             self.assertIn("no such endpoint", unknown.json()["detail"])
 
 
-def dashboard_build(dist: pathlib.Path) -> pathlib.Path:
-    """A minimal dashboard build, titled so it cannot be mistaken for the console's shell."""
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_text("<!doctype html><title>dashboard</title>")
-    (dist / "assets" / "app.js").write_text("// dashboard built")
-    return dist
+class DashboardRetiredTest(unittest.TestCase):
+    """One app (D53): the dashboard's views live in the interface, its address redirects."""
 
-
-class DashboardTest(unittest.TestCase):
-    """The dashboard is a second app beside the console, and it is optional."""
-
-    def test_a_built_dashboard_is_served_under_its_own_prefix(self):
-        with tempfile.TemporaryDirectory() as root:
-            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"),
-                            dashboard_dir=dashboard_build(pathlib.Path(root) / "dash"))
-
-            self.assertIn("dashboard", served.get("/dashboard/").text)
-            self.assertEqual(served.get("/dashboard/assets/app.js").text, "// dashboard built")
-            # A client route is the shell, because the dashboard decides what it means.
-            self.assertIn("dashboard", served.get("/dashboard/anything").text)
-            self.assertTrue(served.get("/api/meta").json()["dashboard"]["built"])
-
-    def test_an_unbuilt_dashboard_mounts_nothing_and_the_console_shell_answers(self):
+    def test_the_old_dashboard_address_redirects_to_the_app(self):
         with tempfile.TemporaryDirectory() as root:
             served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"))
 
-            self.assertFalse(served.get("/api/meta").json()["dashboard"]["built"])
-            self.assertIn("fleet", served.get("/dashboard/").text)
+            for path in ("/dashboard", "/dashboard/", "/dashboard/#/subjects",
+                         "/dashboard/assets/app.js"):
+                with self.subTest(path=path):
+                    answer = served.get(path, follow_redirects=False)
+                    self.assertEqual(answer.status_code, 307)
+                    self.assertEqual(answer.headers["location"], "/")
 
-    def test_the_dashboard_offers_no_way_to_change_a_subject(self):
-        """Task 5.3: the read-only claim, tested against the app's own mount."""
+    def test_the_meta_payload_declares_no_second_app(self):
         with tempfile.TemporaryDirectory() as root:
-            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"),
-                            dashboard_dir=dashboard_build(pathlib.Path(root) / "dash"))
+            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"))
+
+            self.assertNotIn("dashboard", served.get("/api/meta").json())
+            self.assertTrue(served.get("/api/meta").json()["ui"]["built"])
+
+    def test_the_retired_prefix_offers_no_way_to_change_a_subject(self):
+        """The read-only claim, tested against the retired mount: it only redirects."""
+        with tempfile.TemporaryDirectory() as root:
+            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"))
 
             for method in ("post", "put", "patch", "delete"):
                 with self.subTest(method=method):
-                    # The dashboard is static files: nothing under its prefix accepts a
-                    # write, because there is no route that does.
                     refused = getattr(served, method)("/dashboard/")
                     self.assertIn(refused.status_code, (405, 404))
                     self.assertNotEqual(refused.status_code, 200)
-                    # And the API's own refusal still answers the one that would matter.
                     self.assertEqual(getattr(served, method)("/api/actions").status_code, 405)
 
-    def test_the_dashboard_never_shadows_the_api(self):
+    def test_the_retired_prefix_never_shadows_the_api(self):
         with tempfile.TemporaryDirectory() as root:
-            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"),
-                            dashboard_dir=dashboard_build(pathlib.Path(root) / "dash"))
+            served = client(api_only=False, ui_dir=build(pathlib.Path(root) / "dist"))
 
             answer = served.get("/api/fleet")
             self.assertEqual(answer.status_code, 200)

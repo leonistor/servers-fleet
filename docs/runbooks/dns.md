@@ -26,13 +26,14 @@ by it whenever needed.
   Romarg. Every change to it is a customer decision first and a dashboard step
   second. It serves TTL 30 and no DNSSEC (ROTLD: inactive).
 
-## 2. The record inventory — checked 2026-11-12 against the authoritative targets
+## 2. The record inventory — checked 2026-11-12 against the authoritative targets;
+`example.com` re-read 2026-12-05 when `zeno.dev.example.com` was added
 
 Answers below are from `dns1.registrar-x.com` (owner zones) and
 `ns1.romarg.com` (the customer zone), not from a resolver cache. SOA serials
 are recorded because the serial is what proves a panel edit published at all.
 
-### `example.com` — SOA serial `2026110500`
+### `example.com` — SOA serial `2026120500`
 
 | Type | Name | Value | Serves |
 |---|---|---|---|
@@ -42,6 +43,7 @@ are recorded because the serial is what proves a panel edit published at all.
 | `A` | `analytics.example.com` | `192.0.2.10` | route `storefront-admin` |
 | `A` | `dev.example.com` | `203.0.113.34` | `dev` — route `demo-site` plus the prober's two paths |
 | `A` | `proposal-site.dev.example.com` | `203.0.113.34` | route `proposal-site` — the client proposal site (node, root of the name) |
+| `A` | `zeno.dev.example.com` | `203.0.113.34` | route `zeno` — the customer review of the ZENO store (node, root of the name) |
 
 ### `example.net` — SOA serial `2026110906` — the fleet's alert path
 
@@ -151,6 +153,23 @@ for `shop.example.org`. The email-record loop with the exact selector names is i
 
 The recovery case (`recovery.md`): a rebuilt target has an address the old record
 does not know. The record, and only a human, closes that gap.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant O as Operator
+    participant P as Registrar panel
+    participant NS as Authoritative NS
+    participant RES as Resolvers
+    participant C as Caddy on new target
+    A->>O: one instruction: type/name/value/TTL/verify
+    O->>P: human edits the A record — no agent API
+    A->>NS: dig SOA + dig A — serial moved?
+    A->>RES: dig @192.0.2.53 until propagated — TTL 3600, shop.example.org 30
+    RES-->>C: name resolves to the new address
+    C->>C: HTTP-01 on :80 — cert re-issued
+    A->>RES: curl -sI https://name — 200
+```
 
 | Target | Names to re-point | Zone |
 |---|---|---|

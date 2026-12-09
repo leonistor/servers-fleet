@@ -37,6 +37,11 @@ ALERTS_FILE = CONFIG_DIR + "/alerts.env"
 STATE_FILE = STATE_DIR + "/state.json"
 UNITS_DIR = "/etc/systemd/system"
 RUNNER = "/usr/local/bin/fleet-watchdog"
+
+# The message shape, installed beside the runner: the alert and the digest render
+# from one module, and the same file is installed on the prober for the relay.
+MODULE_DIR = "/usr/local/lib/fleet-mail"
+MODULE = MODULE_DIR + "/fleet_mail.py"
 RUNBOOK = "docs/runbooks/monitoring-keys.md"
 
 # The two path handles the prober route declares. Named here because the scope
@@ -54,14 +59,24 @@ def _fail(reason: str) -> "SystemExit":
 
 
 def prober_route(routes=None) -> dict:
-    """The one route that carries path handles — the prober's public host."""
+    """The route that carries the prober's `/health` handle — its public host.
+
+    Not "the one route with path handles": the drop at `files.example.net` carries
+    one too, and counting them stopped identifying the prober when the drop added
+    its own. The health handle is the prober's own — the watchdog probes it, and
+    its `allow_from` names the second sender.
+    """
     routes = surface.ROUTES if routes is None else routes
-    with_paths = [route for route in routes if route.get("paths")]
-    if len(with_paths) != 1:
+    with_health = [
+        route for route in routes
+        if any(handle.get("path") == "/health" for handle in route.get("paths") or [])
+    ]
+    if len(with_health) != 1:
         raise _fail(
-            f"expected exactly one route with path handles (the prober); found {len(with_paths)}"
+            f"expected exactly one route carrying the prober's /health; "
+            f"found {len(with_health)}"
         )
-    return with_paths[0]
+    return with_health[0]
 
 
 def sender_target(routes=None) -> str:
@@ -96,8 +111,10 @@ def customer_target(targets=None) -> str:
 def watchdog_scope(routes=None) -> dict:
     """The scope for the watchdog, derived from `surface.ROUTES`.
 
-    `routes` is every declared host on the fleet with its URL — the watchdog's
-    independent second vantage over the same names the prober probes.
+    `routes` is every declared host on the fleet with the URL the watchdog requests
+    — the watchdog's independent second vantage over the same names the prober
+    probes. A route that declares an unauthenticated `probe_path` is requested
+    there, so a protected root is not read as a dead app.
     `customer_hosts` is the subset whose deployment sits on the customer target, so a
     routing problem can be told apart from a dead site. Both come from the
     declaration; neither is typed here.
@@ -118,11 +135,13 @@ def watchdog_scope(routes=None) -> dict:
             "statuses_url": f"https://{prober_host}{STATUSES_PATH}",
         },
         "routes": [
-            {"host": r["host"], "url": f"https://{r['host']}",
+            {"host": r["host"],
+             "url": f"https://{r['host']}{r.get('probe_path') or ''}",
              "expect_status": r.get("expect_status", "== 200")}
             for r in routes
         ],
         "customer_hosts": sorted(r["host"] for r in routes if r["target"] == customer),
+        "pins": surface.update_pins(),
         "state_file": STATE_FILE,
     }
 
@@ -144,6 +163,7 @@ def plan_summary(target: str, scope: dict) -> str:
         f"  prober         {scope['prober']['health_url']} and {scope['prober']['statuses_url']}",
         f"  probes         {len(scope['routes'])} routes every 5 minutes, independently of the prober",
         f"  customer hosts {', '.join(scope['customer_hosts'])}",
+        f"  pins           {len(scope['pins'])} watched for a newer release, in the weekly digest",
         "  mails          directly via the declared channel; never through the prober",
         "  digest         weekly, sent even when healthy (the positive signal)",
         "  not checked    by --dry: alerts.env exists and is 0400 root (checked at apply)",
@@ -200,6 +220,23 @@ files.put(
     name="Render the watchdog scope for this target",
     src=io.StringIO(json.dumps(watchdog_scope(), indent=2, sort_keys=True) + "\n"),
     dest=SCOPE_FILE,
+    mode="644",
+    _sudo=True,
+)
+
+files.directory(
+    name="Create the fleet-mail module directory",
+    path=MODULE_DIR,
+    user="root",
+    group="root",
+    mode="755",
+    _sudo=True,
+)
+
+module_file = files.put(
+    name="Install the fleet-mail module the runner renders from",
+    src="deploy/scripts/fleet_mail.py",
+    dest=MODULE,
     mode="644",
     _sudo=True,
 )

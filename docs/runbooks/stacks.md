@@ -45,6 +45,24 @@ report (see Retiring a stack).
 | **operated** | someone else could run it | this runbook's upgrade and restore sections applied to it, plus a per-stack runbook |
 | **retired** | gone, with a copy kept | `deploy/retire.py` run, the pre-retirement archive, the permit or route removed |
 
+The table defines the states; the transitions are the part that is easy to miss —
+`installed` without `operated` is where stacks rot, and nothing reaches `retired`
+without the archive gate:
+
+```mermaid
+stateDiagram-v2
+    [*] --> candidate
+    candidate --> evaluated: gates answered, criteria scored
+    evaluated --> picked: owner's numbered decision
+    picked --> installed: compose.yaml + declaration + captures + runbook + apply
+    installed --> operated: upgrade and restore sections applied
+    installed --> dormant: DORMANT file — installed and stopped
+    dormant --> installed: revival — capture kind back to quiesced
+    operated --> retired: deploy/retire.py, pre-retirement archive
+    installed --> retired: deploy/retire.py, pre-retirement archive
+    retired --> [*]
+```
+
 ### Dormant
 
 A stack that is kept but not running is **`installed` and stopped**, and the declaration says
@@ -60,15 +78,18 @@ accident. Two consequences follow and both are the stack's business to record:
 
 `books-rag` is dormant today; `docs/runbooks/books-rag.md` § Dormant is the worked example.
 
-`installed` without `operated` is the state stacks rot in. `oldzen` is there today: a
-compose file, a permit and two captures, and a runbook that says "change the tag and
-re-deploy". That is a state, not a criticism — it is written down so a reader knows which
+`installed` without `operated` is the state stacks rot in. No stack is in it today: `oldzen`
+was, until it was retired on 2026-12-07, with a runbook that said no more than "change the tag
+and re-deploy". That is a state, not a criticism — it is written down so a reader knows which
 stack has no answer yet.
 
 ## Adding a stack
 
 1. **A directory**: `stacks/<slug>/compose.yaml`, pinned to a tag and never to `latest`,
    with a comment saying what the pin is for. Its state is a bind mount under `./data`.
+   Beside it, `PURPOSE`: one line saying what the stack is for, which the console shows
+   instead of reading an image or a port to guess it; `tests/test_stacks_layer.py`
+   refuses a stack directory without one.
    **Own that directory before the first start** if the image runs as a non-root user:
    `deploy/stacks.py` never touches a bind mount, so Docker creates `./data` as root and a
    container running as uid 1000 fails with `unable to open database file` — a permission
@@ -76,7 +97,9 @@ stack has no answer yet.
    compose comment which uid, because the next person will hit the same wall.
 2. **A declaration**: a `LAN_SERVICES` permit for every port it publishes, with a reason
    naming what serves it — and `surface.ROUTES` instead, if it is a third-party stack
-   behind the proxy (D43).
+   behind the proxy (D43) — plus a `surface.UPDATES` entry naming the GitHub repository its
+   releases are read from (or, when the project publishes no releases, no repository and
+   the reason). Validation refuses a stack nobody watches.
 3. **Captures**, if it holds state: a `surface.FLEET_CAPTURES` entry with the path, the
    kind, and the service to stop when it needs one (D42). Then `deploy/backup.py --limit
    <target>`, because a declaration nobody rendered is a finding (`unrendered`), not a
@@ -87,6 +110,43 @@ stack has no answer yet.
 5. **The apply**: `uv run pyinfra inventory.py deploy/stacks.py --limit <target> --yes`.
    `--yes` because pyinfra prompts for confirmation on a changed plan and an agent without
    a terminal gets `EOFError`, which reads like a credential fault and is not one.
+
+## Graduating a stack
+
+A stack stays on the default stacks host — a LAN permit, a fleet capture, no deployment
+entry — until it needs an owner: a public name, a stated purpose, a disposition, a watch
+entry, or a capture tied to a deployment. That is what graduating means, and it is one
+declaration in five places, never a new deploy file.
+
+1. **The deployment entry** names the stack and how it stays running:
+
+   ```python
+   "board": {
+       "target": "apps.example.com",
+       "shape": "container",
+       "exposure": "public",
+       "supervision": "compose",
+       "stack": "board",
+       "purpose": "the board partners and customers read",
+   }
+   ```
+
+   `compose` is valid only with `shape: "container"` and a `stack`; one stack belongs to
+   one deployment, and validation refuses a second owner.
+2. **The route** names the deployment and its loopback upstream. The compose file inside
+   `stacks/<slug>/` publishes only on `127.0.0.1`, and the proxy is the only public
+   listener — a graduated stack declares no `LAN_SERVICES` permit.
+3. **`DATA` and `BACKUP`** capture it as an app, with the stop target the stack needs
+   (`quiesced`, `stop: compose:/srv/tools/<slug>`), and the `FLEET_CAPTURES` entries for
+   that slug are removed in the same change: a capture declared twice is taken twice.
+4. **`DISPOSITIONS`, `ENV_FILES`, `SECURITY`** — the same three a deployment already owes.
+5. **The apply** is still one deploy. `deploy/stacks.py --limit <target>` places only the
+   stacks whose target is that host and names in its plan every stack it skipped and where
+   that one belongs. `docker compose up -d` starts the graduated stack, and
+   `docker.service` plus the restart policy keep it up — which is why it has no unit.
+
+A stack moves off the default host this way, never by editing the deploy. Going back is the
+reverse of the same list, in a change of its own.
 
 ## Upgrading a stack
 
@@ -100,17 +160,29 @@ upgrade notes → apply → verify per the stack's runbook → delete the snapsh
 verification has held for a day
 ```
 
-**Verification is per stack, and it is the honest one for that stack**: a smoke query with
-citations for a retrieval store (`books-rag`), a note count for a notes database
-(`oldzen`), an HTTP 200 and a rendered page for a chat UI. "The container is up" is not a
-verification — it is what a failed migration also looks like.
+**The weekly digest notices a newer release.** `surface.UPDATES` names each stack's GitHub
+repository, `deploy/watchdog.py` renders those pins into the second sender's scope, and the
+Monday digest carries a *Stack pins* block: every stack plus the `gatus` and
+`filebrowser-quantum` app pins, each `current`, `behind`, or `unchecked` with the reason. A failed fetch is never
+reported as current, and a pin that is behind never pages — a newer release is a fact to
+read, not an instruction to apply.
 
-**Nothing here notices an upstream release.** The targets run no watcher, `drift.py` does
-not read image tags, and a timer that fetched release feeds would be the first thing on
-this fleet to page about software. Watching a project means subscribing to its release
-atom feed — `https://github.com/<owner>/<repo>/releases.atom` — and upgrading on a reason:
-a security fix, a bug that bites, or a feature worth having. Being a minor behind for a
-quarter is fine for a personal stack.
+**Checking is weekly; upgrading is on a reason.** A security fix that covers us, a bug that
+bites, or a feature worth having. Being a minor behind for a quarter is fine for a personal
+stack. A project that publishes no releases says so once in `surface.UPDATES`, with the
+reason, rather than being silently unwatched.
+
+**A pin bump is two or three deploys**, because two rendered scopes read the pins:
+`deploy/stacks.py` for the stack, then `deploy/watchdog.py --limit apps.example.com` so
+the next digest compares the new pin, and — when the images are watched —
+`deploy/imagewatch.py` on the target that scans them, so the next scan names the new ref
+instead of the old one. A digest that still reports the old pin, or a scan still naming the
+old image, is a stale scope, not a failed upgrade.
+
+**Verification is per stack, and it is the honest one for that stack**: a smoke query with
+citations for a retrieval store (`books-rag`), an agent file list plus a sourced probe for
+the shelf stack (`librechat`), an HTTP 200 and a rendered page for a UI. "The container is up" is not a
+verification — it is what a failed migration also looks like.
 
 ## Retiring a stack
 
@@ -119,7 +191,9 @@ Retirement is four steps and only the first is automatic:
 1. **`deploy/retire.py`** is the only thing that deletes a declared data path, and it
    refuses without a `pre-retirement` archive.
 2. **Remove the declaration**: `stacks/<slug>/`, its `LAN_SERVICES` permit or `ROUTES`
-   entry, and its `FLEET_CAPTURES` entries.
+   entry, and its `FLEET_CAPTURES` entries — or, for a graduated stack, its deployment
+   entry and the capture that entry owns. A graduated stack retires as its app, through
+   `deploy/retire.py` and the pre-retirement stance it declares.
 3. **Bring it down on the target** and delete `/srv/tools/<slug>`: `docker compose -f
    /srv/tools/<slug>/compose.yaml down`, then `rm -rf`. A deploy file never does this.
 4. **A left-behind permit is not reported by `drift.py`.** Drift reports what listens, not
@@ -138,8 +212,9 @@ Meeting it would mean, concretely: one container, one database and role per stac
 version aligned across all of them, and a new capture kind — `pg_dump` — with its parser,
 its validation, its drift comparison and its tests, because a shared cluster cannot be
 captured as `files` or `quiesced` without stopping every stack that uses it. That last item
-is the real price, and it is why the trigger is not worth meeting early. AnythingLLM is
-not a Postgres stack; the first candidates that are would be a search or analytics stack.
+is the real price, and it is why the trigger is not worth meeting early. LibreChat's
+Postgres is pgvector for its own RAG API, not a shared application database; the first
+candidates that are would be a search or analytics stack.
 
 ## Audience decides the bar
 

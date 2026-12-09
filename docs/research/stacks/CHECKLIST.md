@@ -88,11 +88,16 @@ image and count dependencies; everything else is a trial fact.
 | Host | Audience | RAM for stacks | Disk for stacks | What the fraction leaves for everything else |
 |---|---|---|---|---|
 | `home.example` | personal | 8 GB of 31 GB | 60 GB of 225 GB | the kernel, Docker, a second stack, and shelf growth of ~0.7 GB each |
-| `dev.example.com` | third-party | 2 GB of 7 GB | 20 GB of 75 GB | the prober, the proxy, and one stack at a time |
-| `apps` | third-party, thin only | 1 GB of 4 GB | 10 GB of 80 GB | the prober, the customer's neighbours, and no headroom to borrow |
+| `dev.example.com` | third-party | 2 GB of 4 GB | 20 GB of 80 GB | the prober, the proxy, and one stack at a time |
+| `apps` | third-party, thin only | 1 GB of 7 GB | 10 GB of 75 GB | the customer's neighbours; the 1 GB ceiling is the judgement, not the host |
 
 The ceilings are a judgement, not a measurement of the host; they are here so "fits" has an
 answer. A stack whose trial exceeds its row is a `reject` on G8, not a low score.
+
+**Exception, 2026-12-08 (D59):** `home`'s stack budget was **16 GB** for the Onyx trial,
+because the owner raised it to 12–16 GB. The trial was stopped on 2026-12-08 (D60); the
+standing 8 GB row applies to the LibreChat trial, and the exception lapses when the Onyx
+trial is removed.
 
 ## 3. Evidence
 

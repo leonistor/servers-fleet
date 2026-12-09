@@ -386,6 +386,35 @@ class SecurityStatus(FactBase):
         return {**record, "present": True}
 
 
+class ImagewatchStatus(FactBase):
+    """The last imagewatch run's record, or the fact that there is none."""
+
+    command = "cat /var/lib/fleet-imagewatch/status.json 2>/dev/null"
+    needs_root = False
+
+    def default(self):
+        return {"present": False}
+
+    def process(self, output):
+        body = "\n".join(output).strip()
+        if not body:
+            return self.default()
+        try:
+            record = json.loads(body)
+        except json.JSONDecodeError:
+            return self.default()
+        if not isinstance(record, dict):
+            return self.default()
+        # The record carries one finding per vulnerability, and a target with old
+        # images can carry hundreds. This fact feeds the committed drift baseline,
+        # so the rows stay on the target in
+        # `/var/lib/fleet-imagewatch/status.json`; the baseline keeps the count.
+        findings = record.pop("findings", None)
+        if isinstance(findings, list):
+            record["finding_count"] = len(findings)
+        return {**record, "present": True}
+
+
 class GitMirrorStatus(FactBase):
     """The last git mirror run's record, or the fact that there is none.
 

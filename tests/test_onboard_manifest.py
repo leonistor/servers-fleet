@@ -17,6 +17,7 @@ STATIC = """
 [project]
 slug = "sweet-shop"
 name = "Sweet Shop"
+description = "a small shop's public catalogue"
 
 [build]
 command = "bun run ci"
@@ -30,6 +31,7 @@ PROCESS = """
 [project]
 slug = "proposal-site"
 name = "La Ade site"
+description = "a client proposal site, served from its release tree"
 
 [build]
 command = "bun run ci"
@@ -75,6 +77,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(manifest.shape, "static")
         self.assertIsNone(manifest.release_root)
         self.assertEqual(manifest.artifact.name, "dist")
+        self.assertEqual(manifest.description, "a small shop's public catalogue")
 
     def test_a_run_command_makes_it_a_process_and_names_its_release_tree(self):
         manifest = self.read(PROCESS)
@@ -146,6 +149,21 @@ class Refusals(unittest.TestCase):
     def test_a_missing_build_is_refused(self):
         self.assertRefused('[project]\nslug = "x"\n', "build is required")
 
+    def test_a_missing_or_empty_description_is_refused_and_names_the_field(self):
+        missing = STATIC.replace(
+            'description = "a small shop\'s public catalogue"\n', ""
+        )
+        self.assertRefused(missing, "project.description")
+        for empty in ("", "   "):
+            with self.subTest(description=empty):
+                self.assertRefused(
+                    STATIC.replace(
+                        'description = "a small shop\'s public catalogue"',
+                        f'description = "{empty}"',
+                    ),
+                    "project.description must be a non-empty string",
+                )
+
     def test_a_missing_artifact_directory_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = project(tmp, STATIC)
@@ -211,6 +229,7 @@ class Starter(unittest.TestCase):
 
         document = tomllib.loads(onboard_manifest.starter("sweet-shop", "Sweet Shop"))
         self.assertEqual(document["project"]["slug"], "sweet-shop")
+        self.assertTrue(document["project"]["description"].strip())
         self.assertEqual(document["build"]["artifact"], "dist")
         self.assertNotIn("run", document)
 

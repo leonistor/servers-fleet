@@ -20,6 +20,7 @@ MANIFEST = """
 [project]
 slug = "sweet-shop"
 name = "Sweet Shop"
+description = "a small shop's public catalogue"
 
 [build]
 command = "bun run ci"
@@ -129,6 +130,17 @@ class Plan(PlanBase):
 
 
 class Refusals(PlanBase):
+    def test_a_manifest_with_no_description_is_refused_before_writing(self):
+        missing = MANIFEST.replace('description = "a small shop\'s public catalogue"\n', "")
+        for manifest in (missing, MANIFEST.replace(
+                'description = "a small shop\'s public catalogue"', 'description = ""')):
+            with self.subTest(manifest=manifest):
+                (self.project / onboard_manifest.MANIFEST_NAME).write_text(manifest)
+                with self.assertRaises(onboard_manifest.ManifestError) as caught:
+                    self.plan_ok()
+                self.assertIn("project.description", str(caught.exception))
+                self.assertFalse((self.repo / "declarations" / "sweet-shop.py").exists())
+
     def test_a_target_the_declaration_does_not_know_is_refused(self):
         with self.assertRaises(onboard.OnboardError) as caught:
             self.plan_ok(target="nowhere.example")

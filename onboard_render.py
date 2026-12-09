@@ -90,7 +90,11 @@ def project_facts(manifest: onboard_manifest.Manifest, target: str, host: str) -
 
 def declaration(manifest: onboard_manifest.Manifest, target: str, host: str,
                 digest: str) -> str:
-    """The text of `declarations/<slug>.py`."""
+    """The text of `declarations/<slug>.py`.
+
+    The manifest's one-line description is the deployment's `purpose` and appears
+    once: it is what the console shows, not a second `note` beside it.
+    """
     slug = manifest.slug
     facts = project_facts(manifest, target, host)
     process = manifest.shape == "process"
@@ -131,8 +135,7 @@ def declaration(manifest: onboard_manifest.Manifest, target: str, host: str,
     ]
     if process:
         out.append(f'        "unit": {_q(f"{slug}-site.service")},')
-    if manifest.description:
-        out.append(f'        "note": {_q(manifest.description)},')
+    out.append(f'        "purpose": {_q(manifest.description)},')
     out += [
         "    },",
         "}",

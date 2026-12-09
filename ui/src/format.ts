@@ -1,21 +1,7 @@
-import type { Health, Risk } from './types';
+import type { Health } from './types';
 
 // Precedence from design.md: contradicted > silent > degraded > ok.
 export const HEALTH_ORDER: Health[] = ['contradicted', 'silent', 'degraded', 'ok'];
-
-export const HEALTH_MEANING: Record<Health, string> = {
-  contradicted: 'The target disagrees with the declaration (exposed, undeclared, missing, unbacked).',
-  silent: 'Something that should have reported did not: a stale capture, a mirror, a heartbeat that never arrived.',
-  degraded: 'It is what it says, with a clock on it: a pending reboot, upgradable packages, a full disk.',
-  ok: 'Declared, observed, reporting. Nothing wrong that drift can see.',
-};
-
-export const RISK_MEANING: Record<Risk, string> = {
-  customer: 'The paying customer’s live site. Changes need approval in words. A plan is not approval.',
-  internal: 'Our own targets. Changes are derived from reviewed deploy files and canaried on one target first.',
-  scratch: 'Disposable. Changes are free; a rebuild is the recovery.',
-  external: 'Not a target. A public endpoint or the off-box repository.',
-};
 
 export function healthRank(h: Health): number {
   return HEALTH_ORDER.indexOf(h);

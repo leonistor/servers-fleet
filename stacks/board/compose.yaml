@@ -1,0 +1,87 @@
+# board — the project board partners and customers read
+#
+# Kaneo with its own PostgreSQL and its own object store, because a board is one app
+# even when it is three containers. The stack reader names the **first service that
+# publishes a port** as the face of the app, so `kaneo` comes first and the sidecars
+# follow; reordering this file changes what the console joins.
+#
+# Everything publishes on loopback only. `surface.ROUTES` names two hosts for this
+# deployment: `board.example.net` → 5173 and `board-files.example.net` → 9000, because
+# the browser uploads straight to the object store with a presigned URL and an internal
+# Docker name does not resolve there. Silo's console on 9001 is never routed — reach it
+# over `ssh -L 9001:127.0.0.1:9001`.
+#
+# State is three paths under this directory: `pgdata` (the database), `silo-data` (the
+# objects) and the two env files beside it. The env files are excluded from the
+# directory copy and captured once as their own `files` entries, because
+# `surface.ENV_FILES` puts them in the scope: restic encrypts, and the repository
+# password is the boundary, so a restore is self-contained.
+#
+# PostgreSQL runs as uid 999 in its image; `pgdata` must be owned by it before the first
+# start, or the cluster fails with a permission error that reads like corruption.
+# `deploy/stacks.py` never touches a bind mount, so the runbook gives that command.
+#
+# Tags are pinned: the app to a release, the database to a supported minor, the store to
+# a release. A partner-facing app is upgraded on a reason (a security fix or a bug that
+# bites), never by a pull.
+
+name: board
+
+services:
+  kaneo:
+    image: ghcr.io/usekaneo/kaneo:2.50.0
+    container_name: kaneo
+    restart: unless-stopped
+    env_file:
+      - ./env
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "--quiet", "--spider", "http://127.0.0.1:5173/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging:
+      driver: local
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: board-postgres
+    restart: unless-stopped
+    env_file:
+      - ./env
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: local
+
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: board-silo
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    env_file:
+      - ./silo.env
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - ./silo-data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: local

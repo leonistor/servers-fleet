@@ -1,9 +1,9 @@
 # A fleet control plane where the repository is the guardrail
 
-**This is a replica.** The fleet it declares is invented — six targets, eleven hostnames,
+**This is a replica.** The fleet it declares is invented — six targets, fourteen hostnames,
 one paying customer named `storefront` — and every observation in `snapshots/` is generated.
 The real deployment this method was written for is private and is not published anywhere.
-What is real is the code, the twenty specifications and the tests: clone it and it runs.
+What is real is the code, the twenty-five specifications and the tests: clone it and it runs.
 
 It exists because a fleet is easy to operate and hard to keep honest. A host is declared,
 a route is served, a backup is scheduled — and the interesting question is never "is it up"
@@ -38,7 +38,7 @@ in that image is a real host.*
 | **Render the edge** — one Caddyfile per target from the declared routes | `caddyfile.py` |
 | **Render the capture scope** — what each target backs up, from the same declaration | `backup_scope.py` |
 | **Probe every route** — an HTTP assertion per hostname, a pusher per target, a watchdog | `monitor_config.py` |
-| **Watch the screen** — a read-only console and dashboard over the declaration and the observations | `console_server.py`, `ui/`, `dashboard/` |
+| **Watch the screen** — a read-only console over the declaration and the observations | `console_server.py`, `ui/` |
 | **Onboard a project** — its own `fleet.toml` becomes a declaration, a deploy scaffold and a runbook | `onboard.py` |
 
 ### The eight drift categories
@@ -64,7 +64,7 @@ what the repository claims. Here drift comes first, the heartbeat second and the
 
 ```
 uv sync
-uv run python surface.py          # six targets, eleven hostnames, six deployments
+uv run python surface.py          # six targets, fourteen hostnames, eight deployments
 uv run python drift.py            # exactly three findings, each one intended
 uv run python console_server.py   # http://127.0.0.1:8770
 ```
@@ -91,9 +91,8 @@ surface.py        the declared surface — the only place a fleet fact lives
 observe.py        read-only observation -> snapshots/
 drift.py          the eight categories above
 deploy/           the deploy files a plan runs with --dry
-openspec/specs/   twenty capabilities, as requirements
-ui/               the console: topology, subjects, drift-first colour, freshness
-dashboard/        the per-subject view: disk, memory, image tag, cost
+openspec/specs/   twenty-five capabilities, as requirements
+ui/               the one read-only app: overview, subjects, topology, drift-first colour, freshness
 docs/             patterns, research memos, and the runbooks an agent may not perform
 ```
 

@@ -183,6 +183,16 @@ class PathRendering(unittest.TestCase):
         self.assertIn("no address", str(caught.exception))
 
 
+class RealDeclaration(unittest.TestCase):
+    def test_the_files_route_is_one_proxy_and_no_listing(self):
+        text = caddyfile.render("apps.example.com")
+        files = text[text.index("files.example.net {"):]
+        files = files[:files.index("\n}\n") + 3]
+        self.assertIn("reverse_proxy localhost:8090", files)
+        self.assertNotIn("browse", files)
+        self.assertNotIn("/upload", files)
+
+
 @unittest.skipUnless(shutil.which("caddy"), "caddy is not installed")
 class Syntax(unittest.TestCase):
     """The render must be a Caddyfile Caddy accepts, not merely a string."""

@@ -13,6 +13,12 @@ Type=simple
 User={{ service_user }}
 Group={{ service_group }}
 WorkingDirectory={{ service_working_directory }}
+# The fleet's pinned runtimes live under /opt, which is not on systemd's default
+# PATH. This line is what makes a manifest command that says bare `node` resolve to
+# the interpreter the declaration pins; the deploy checks that version before it
+# changes anything. The shell wrapper below is then the project's own command, run
+# the way the project expects, and it needs no rewrite per project.
+Environment=PATH={{ service_path }}
 # The manifest states a command ("node dist/server/entry.mjs"), not an interpreter,
 # and systemd does not read a login shell's PATH. The shell wrapper is what makes a
 # bare `node` or `python3` resolve from the environment's PATH at all. Pinning
@@ -20,10 +26,14 @@ WorkingDirectory={{ service_working_directory }}
 # ExecStart and delete the wrapper; nothing else in the unit changes.
 ExecStart=/bin/sh -c 'exec {{ service_exec_start }}'
 # Whole `Environment=` lines: the loopback bind and the port the route forwards to,
-# plus one pass-through per variable the manifest names. A pass-through of a variable
-# that has no value on the target is empty, not absent, so a deployment that needs a real
-# value declares an env file in `surface.ENV_FILES`, placed by hand. A value that must
-# not live in a unit is never rendered from a declaration.
+# plus one line per variable the manifest names. A variable the fleet knows the value
+# of is rendered with it (`NODE_ENV=production`); any other name renders as
+# `NAME=${NAME}`, which systemd does not expand — the process receives the literal
+# string `${NAME}`, neither the value nor an empty one. A deployment that needs a real
+# value therefore needs `EnvironmentFile=`, which this template does not render, or a
+# value in `LITERAL_ENV` that may live in the repository. `surface.ENV_FILES` names
+# such a file for the backup and for drift, by path and mode; it never places it. A
+# value that must not live in a unit is never rendered from a declaration.
 {{ service_environment }}
 Restart=always
 RestartSec=3
@@ -36,6 +46,10 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 CapabilityBoundingSet=
+{% if service_write_paths %}
+# The one path this deployment writes; everything else stays read-only.
+ReadWritePaths={{ service_write_paths }}
+{% endif %}
 
 [Install]
 WantedBy=multi-user.target

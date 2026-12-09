@@ -10,6 +10,14 @@ the target, and this module supplies it). It is a reader, never a second
 declaration: where the file's shape is not one this reader knows, it records a
 reason in `unreadable` and never invents a value.
 
+A file may declare **several services** — a board runs beside its database and its
+object store — so each is reported in `services`. The top-level fields name the
+primary service (the first that publishes a host port, else the first declared)
+and the union of every host port, because a permit or a route admits each one.
+A port published on `127.0.0.1` is recorded in `loopback_ports` as well: it is an
+operator tool on the target, not a LAN service, so no permit admits it and drift
+excludes it as loopback.
+
 Stdlib only and pure: no network, no subprocess, no written file. PyYAML is not
 available here and must not be added, so the compose files are read with the
 small, regular subset they are written in — comments, quoting, and the block
@@ -20,6 +28,11 @@ The `dormant` flag mirrors `deploy/stacks.py`'s `DORMANT` rule: a file named
 importing it runs pyinfra operations at module level and needs a pyinfra host —
 so the rule is restated here rather than imported. It is one rule, and both
 places say the same thing: a stack is kept but deliberately stopped.
+
+The `purpose` is prose from a `PURPOSE` file beside the compose file, and it is not
+the compose file's to carry: a view that names a stack without it is a list of
+slugs. The file is not YAML and is never read as an image, a port or a dormant
+marker — those keep their own readers, below.
 """
 
 from __future__ import annotations
@@ -61,9 +74,11 @@ def load(root: pathlib.Path | None = None) -> dict[str, dict]:
             # even when `root` points at a synthesised tree.
             "path": (pathlib.PurePosixPath("stacks") / slug / "compose.yaml").as_posix(),
             "dormant": (root / slug / "DORMANT").is_file(),
+            "purpose": _purpose(root / slug / "PURPOSE"),
             "image": None,
             "container": None,
             "ports": [],
+            "loopback_ports": [],
             "volumes": [],
             "unreadable": None,
         }
@@ -83,6 +98,25 @@ def _slugs(root: pathlib.Path) -> list[str]:
     return sorted(path.name for path in root.iterdir() if (path / "compose.yaml").is_file())
 
 
+def _purpose(path: pathlib.Path) -> str | None:
+    """The one-line purpose beside a compose file, or None when there is none.
+
+    The file is prose, not YAML: the first line that is neither blank nor a `#`
+    comment, stripped. An absent or empty file leaves `purpose` None rather than
+    inventing a line — the stacks-layer check is what refuses that, because this
+    reader's job is to report what the directory says.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return stripped
+    return None
+
+
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
@@ -93,7 +127,17 @@ def _is_ignorable(line: str) -> bool:
 
 
 def _read(text: str) -> dict:
-    """Read one compose file's text into the entry fields it can supply."""
+    """Read one compose file's text into the entry fields it can supply.
+
+    A compose file may declare several services: a board runs beside its database
+    and its object store, and that is one app, not three stacks. Each is recorded
+    in `services`. The top-level `image`, `container` and `volumes` name the
+    **primary** service — the first that publishes a host port, else the first
+    declared — and `ports` is the union of every host port in the file, because a
+    permit or a route has to admit each one. Order the app's service first: the
+    file is written by hand, and this reader does not guess which sidecar is the
+    face of the app.
+    """
     lines = text.splitlines()
     index = _find_services(lines)
     if index is None:
@@ -102,14 +146,39 @@ def _read(text: str) -> dict:
     blocks = _service_blocks(lines[index + 1 :])
     if not blocks:
         return _blank("the services: block declares no service")
-    if len(blocks) > 1:
-        names = ", ".join(name for name, _ in blocks)
-        return _blank(
-            f"the file declares {len(blocks)} services ({names}); this reader reads one"
-        )
 
-    name, entries = blocks[0]
-    return _parse_service(name, entries)
+    services: list[dict] = []
+    for name, entries in blocks:
+        parsed = _parse_service(name, entries)
+        parsed["name"] = name
+        services.append(parsed)
+
+    primary = next((service for service in services if service["ports"]), services[0])
+    # A port is loopback-only when every service that publishes it binds 127.0.0.1;
+    # one service binding it on the LAN makes the permit question real for the port.
+    occurrences: dict[int, list[bool]] = {}
+    for service in services:
+        for port in service["ports"]:
+            occurrences.setdefault(port, []).append(port in service["loopback_ports"])
+    ports = sorted(occurrences)
+    loopback_ports = sorted(port for port, binds in occurrences.items() if all(binds))
+    volumes: list[str] = []
+    for service in services:
+        for source in service["volumes"]:
+            if source not in volumes:
+                volumes.append(source)
+    return {
+        "image": primary["image"],
+        "container": primary["container"],
+        "ports": ports,
+        "loopback_ports": loopback_ports,
+        "volumes": volumes,
+        "services": services,
+        # The reason a *primary* service could not be read is the stack's; a
+        # sidecar's bad port is its own service's finding and must not blank a
+        # row that has a readable face.
+        "unreadable": primary["unreadable"],
+    }
 
 
 def _blank(reason: str) -> dict:
@@ -118,7 +187,9 @@ def _blank(reason: str) -> dict:
         "image": None,
         "container": None,
         "ports": [],
+        "loopback_ports": [],
         "volumes": [],
+        "services": [],
         "unreadable": reason,
     }
 
@@ -174,6 +245,7 @@ def _parse_service(name: str, entries: list[tuple[int, str]]) -> dict:
     image: str | None = None
     container: str | None = None
     ports: list[int] = []
+    loopback_ports: list[int] = []
     volumes: list[str] = []
     current_key: str | None = None
 
@@ -188,11 +260,13 @@ def _parse_service(name: str, entries: list[tuple[int, str]]) -> dict:
         if content.startswith("-"):
             item = content[1:].strip()
             if current_key == "ports":
-                port, reason = _port(item)
+                port, loopback, reason = _port(item)
                 if reason is not None:
                     reasons.append(reason)
                 elif port is not None:
                     ports.append(port)
+                    if loopback:
+                        loopback_ports.append(port)
             elif current_key == "volumes":
                 source, reason = _volume_source(item)
                 if reason is not None:
@@ -233,6 +307,7 @@ def _parse_service(name: str, entries: list[tuple[int, str]]) -> dict:
         "image": image,
         "container": container,
         "ports": sorted(set(ports)),
+        "loopback_ports": sorted(set(loopback_ports)),
         "volumes": volumes,
         "unreadable": "; ".join(reasons) if reasons else None,
     }
@@ -252,8 +327,8 @@ def _scalar(value: str) -> str:
     return value
 
 
-def _port(spec: str) -> tuple[int | None, str | None]:
-    """The host port from one `ports:` entry, or a reason it is not one.
+def _port(spec: str) -> tuple[int | None, bool, str | None]:
+    """The host port from one `ports:` entry, whether it binds loopback, or a reason.
 
     Understood: a bare `"8080"`, a `"host:container"` pair, and the full
     `"ip:host:container"` form, each with an optional `/tcp` or `/udp`. The value
@@ -262,28 +337,31 @@ def _port(spec: str) -> tuple[int | None, str | None]:
 
     A bare port is read as the port on both sides: the declaration names one
     number, and inventing the ephemeral host port Compose would assign would be a
-    guess this reader does not make.
+    guess this reader does not make. It is not loopback: Compose publishes it on
+    every interface. The loopback flag is the `ip` side of the full form, and only
+    `127.0.0.1` is understood today — the shape this repository writes.
     """
     text = _scalar(spec)
     if not text:
-        return None, "an empty port entry"
+        return None, False, "an empty port entry"
 
     if "/" in text:
         address, _, protocol = text.rpartition("/")
         if protocol.lower() not in _PROTOCOLS:
-            return None, f"port {spec!r} names an unknown protocol {protocol!r}"
+            return None, False, f"port {spec!r} names an unknown protocol {protocol!r}"
         text = address
 
     parts = text.split(":")
     if len(parts) > 3:
-        return None, f"port {spec!r} has more parts than ip:host:container"
+        return None, False, f"port {spec!r} has more parts than ip:host:container"
+    bind = parts[0] if len(parts) == 3 else None
     host = parts[0] if len(parts) == 1 else parts[-2]
 
     if "-" in host:
-        return None, f"port {spec!r} is a range; ranges are not recorded"
+        return None, False, f"port {spec!r} is a range; ranges are not recorded"
     if not _HOST_PORT.fullmatch(host):
-        return None, f"port {spec!r} has no readable host port"
-    return int(host), None
+        return None, False, f"port {spec!r} has no readable host port"
+    return int(host), bind == "127.0.0.1", None
 
 
 def _volume_source(item: str) -> tuple[str | None, str | None]:

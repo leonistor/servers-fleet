@@ -1,6 +1,10 @@
 // Shapes of the payloads served by console_server.py, as observed in
 // public/mock/*.json. Field names are the API's; nothing here is invented.
 
+import type { Subject } from './subjects';
+
+export type { Subject } from './subjects';
+
 export type Health = 'ok' | 'degraded' | 'silent' | 'contradicted';
 export type Risk = 'customer' | 'internal' | 'scratch' | 'external';
 export type SourceState = 'current' | 'fresh' | 'stale' | 'unreadable' | string;
@@ -97,6 +101,10 @@ export interface FleetEdge {
   label: string;
 }
 
+// One row of the fleet's subject inventory (D46–D49): a target, a stack, an app or
+// an instrument. Its full shape lives in `subjects.ts`, beside the reader that parses
+// it; it is re-exported above under this module's name.
+
 export interface SnapshotTarget {
   collected_at: string;
   age_seconds: number;
@@ -129,6 +137,23 @@ export interface Freshness {
   };
 }
 
+// The event feed's own health, carried on the fleet payload so the landing screen
+// stays one request: how many scheduled jobs are overdue, and the window the feed
+// covers. The events themselves live on /api/events and are not in this payload.
+export interface FeedCoverage {
+  since: string | null;
+  last_refresh: string | null;
+  refreshes: number | null;
+  covers_seconds: number | null;
+  retention_days: number | null;
+  partial?: string[];
+}
+
+export interface Feed {
+  coverage: FeedCoverage | null;
+  overdue: number | null;
+}
+
 // The declaration's soundness. Carried on the fleet payload, so an exported bundle
 // (which has no target) still says when the declaration it was built from is broken.
 export interface Declaration {
@@ -152,6 +177,10 @@ export interface FleetPayload {
   freshness: Freshness;
   nodes: FleetNode[];
   edges: FleetEdge[];
+  /** Server-ordered, health first. `data.ts` fills an absent key with an empty list. */
+  subjects: Subject[];
+  /** Absent on a payload written before the feed block; the band says so. */
+  feed?: Feed | null;
   statuses: { routes: (RouteStatus & { target: string; kind: string })[]; pushes: (PushStatus & { target: string; kind: string })[] };
 }
 

@@ -11,6 +11,15 @@ State: **evaluated**, personal (D43) — installed as an undeclared loopback sta
 not yet `picked`. Adoption would add the permit, the capture and the env declaration; abandoning
 it is `down` plus a directory, because nothing was declared.
 
+**Retired and deleted 2026-12-08 (D60, D63).** The owner's decision after the Onyx
+trial: stop AnythingLLM and move to a LibreChat trial, then delete the stack and its
+data rather than keep a fallback. The stack, its data, its permit, capture, env entry
+and update watch are gone. The replacement comparison is `document-chat-selection.md`.
+**The live chat is broken:** OpenRouter no longer
+serves `google/gemini-2.5-flash`, which the env still names, and `/api/v1/workspace/
+triathlon/chat` answers 404 for it; the model name is the fix, not the stack. The Onyx
+trial uses `google/gemini-4-hydrogen`. `[verified: /api/v1 query, 2026-12-08]`
+
 ## What it is
 
 Mintplex-Labs' document chat product: one Node container, its own embedded LanceDB, workspaces

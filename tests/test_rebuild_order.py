@@ -26,6 +26,9 @@ EXCLUDED = {
               "nothing to delete yet",
     "reboot": "an operation with its own preflight, not a stage of constituting a host",
     "upgrade_now": "one-off backlog clearance (M7); a rebuilt host starts current",
+    "zeno": "it publishes a build made on the operator's workstation; the release tree "
+            "is captured and restored like proposal-site's, and the file refuses without it "
+            "(docs/runbooks/zeno.md)",
 }
 
 #: `deploy/<name>.py`, the only way a deploy file is ever named in the runbook.

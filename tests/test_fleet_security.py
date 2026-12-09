@@ -176,7 +176,7 @@ class Counts(unittest.TestCase):
             {
                 "fixed": 2, "unfixed": 1, "advisories": 2, "applies": 0,
                 "needs_review": 1, "version_mismatch": 0, "pending_security": 2,
-                "actionable": 2,
+                "build_inputs": 0, "actionable": 2,
             },
         )
 
@@ -189,6 +189,91 @@ class Counts(unittest.TestCase):
         ]
         counts = security.summarise(findings, {"pending_security": []})
         self.assertEqual(counts["actionable"], 2)
+
+    def test_a_kernel_build_input_is_reported_and_does_not_page(self):
+        # vault.example, 2026-12-01: six header/kbuild packages produced 10,992
+        # "fixed" findings for kernels that were neither running nor current.
+        findings = [
+            {"kind": "package", "fixed": True, "package": "libc6"},
+            {"kind": "package", "fixed": True, "package": "linux-headers-6.12.95+deb13-common"},
+            {"kind": "package", "fixed": True, "package": "linux-kbuild-6.12.95+deb13"},
+            {"kind": "package", "fixed": False, "package": "linux-headers-6.12.95+deb13-amd64"},
+        ]
+        counts = security.summarise(findings, {"pending_security": []})
+        self.assertEqual(counts["fixed"], 3)
+        self.assertEqual(counts["build_inputs"], 2)
+        self.assertEqual(counts["actionable"], 1)
+        self.assertEqual(counts["unfixed"], 1)
+
+    def test_the_running_kernel_signal_is_actionable(self):
+        # `linux-libc-dev` carries the kernel the fleet runs, and it is deliberately
+        # not a build prefix: a fix it names is installable and pages.
+        findings = [
+            {"kind": "package", "fixed": True, "package": "linux-libc-dev"},
+        ]
+        counts = security.summarise(findings, {"pending_security": []})
+        self.assertEqual(counts["build_inputs"], 0)
+        self.assertEqual(counts["actionable"], 1)
+
+
+class TheKernelSignalIsNamed(unittest.TestCase):
+    """A target that cannot see kernel CVEs must say so, not look clean.
+
+    Regression, 2026-12-01: `debsecan` attributes a kernel's CVEs to `linux-libc-dev`
+    and the header packages, and never to `linux-image-*`. `staging`, `dev` and
+    `home` do not install `linux-libc-dev`, so they reported zero kernel findings
+    and were indistinguishable from a kernel with nothing against it.
+    """
+
+    class Result:
+        def __init__(self, returncode, stdout="", stderr=""):
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
+    def _host(self, installed: bool) -> dict:
+        def fake_run(command, timeout=300):
+            if command[0] == "debsecan":
+                return self.Result(0, "CVE-2024-0001 libc6 (fixed)\n")
+            if command[0] == "apt":
+                return self.Result(0, "")
+            if command[0] == "dpkg-query":
+                return self.Result(
+                    0 if installed else 1,
+                    "install ok installed" if installed else "",
+                )
+            if command[0] == "needrestart":
+                return self.Result(1, "")
+            if command[0] == "sh":
+                return self.Result(0, "/usr/bin/debsecan")
+            raise AssertionError(command)
+
+        originals = security._run, security.read_codename
+        security._run = fake_run
+        security.read_codename = lambda path=None: "trixie"
+        try:
+            return security.host_checks({"target": "staging.example", "watch": []})
+        finally:
+            security._run, security.read_codename = originals
+
+    def test_a_missing_signal_is_a_source_finding(self):
+        host = self._host(installed=False)
+        self.assertEqual(host["sources"]["kernel"], "absent")
+        named = [f for f in host["findings"] if f["kind"] == "source" and f["source"] == "kernel"]
+        self.assertEqual(len(named), 1)
+        self.assertIn("linux-libc-dev", named[0]["detail"])
+
+    def test_a_missing_signal_does_not_page(self):
+        host = self._host(installed=False)
+        counts = security.summarise(host["findings"], host)
+        self.assertEqual(counts["actionable"], counts["fixed"])
+
+    def test_an_installed_signal_records_nothing_extra(self):
+        host = self._host(installed=True)
+        self.assertEqual(host["sources"]["kernel"], "ok")
+        self.assertEqual(
+            [f for f in host["findings"] if f["kind"] == "source"], []
+        )
 
 
 class DryRun(unittest.TestCase):
@@ -268,6 +353,36 @@ class ThePushTokenStaysOutOfGitHub(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIsNone(seen["advisory_token"])
         self.assertEqual(seen["push_token"], "PUSH-TOKEN")
+
+
+class Markers(unittest.TestCase):
+    """What each pusher puts in front of its text.
+
+    A marker is the only difference between "the target answered with work to do"
+    and "the target went silent", because both arrive as `success=false`.
+    """
+
+    def test_a_clean_week_pushes_no_text(self):
+        self.assertEqual(security.digest_reason({"actionable": 0, "fixed": 0,
+                                                 "build_inputs": 0, "applies": 0,
+                                                 "version_mismatch": 0}), "")
+
+    def test_the_digest_is_marked_as_a_report(self):
+        text = security.digest_reason({"actionable": 51, "fixed": 51, "build_inputs": 0,
+                                       "applies": 0, "version_mismatch": 0})
+        self.assertTrue(text.startswith("report: "), text)
+        self.assertIn("51 fixed vulnerabilities not applied", text)
+
+    def test_the_marker_survives_the_200_character_slice(self):
+        # `post_result` truncates the text; the marker leads, so it is never the
+        # part that is cut.
+        text = security.digest_reason({"actionable": 9, "fixed": 9, "build_inputs": 0,
+                                       "applies": 0, "version_mismatch": 0})
+        self.assertTrue(text[:200].startswith("report: "))
+
+    def test_a_failed_run_is_marked_as_a_failure(self):
+        self.assertEqual(security.failed_reason("debsecan could not be read"),
+                         "failed: debsecan could not be read")
 
 
 if __name__ == "__main__":

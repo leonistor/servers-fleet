@@ -18,6 +18,37 @@ manual steps say why they are manual, and the last drill is at the bottom.
 
 ## The order, and why it is the order
 
+The numbered list is the instruction; this groups it by the reason each phase
+precedes the next. The per-role stages run only on the target the declaration gives
+them to, and backups come last:
+
+```mermaid
+flowchart TB
+    subgraph F["Foundation — before anything listens"]
+        direction LR
+        A["Bootstrap"] --> B["apt update + gnupg"] --> C["Repo + surface.py --validate"] --> D["etckeeper"] --> E["shelter"] --> H1["hygiene"] --> G["upgrade policy"]
+    end
+    subgraph V["Services — Docker before stacks, routes before units"]
+        direction LR
+        H["stacks host"] --> I["stacks"] --> J["caddy"] --> K["deployment file"]
+    end
+    subgraph OB["Observers — after the services they watch"]
+        L["pusher → security → imagewatch → reboot cadence"] --> M{"Fleet role declared?"}
+    end
+    subgraph BK["Backup — last"]
+        N["backup.py"] --> Z["observe.py + drift.py"]
+    end
+    G --> H
+    K --> L
+    M -->|"prober on dev"| P["monitor.py"]
+    M -->|"sender on apps"| W["watchdog.py"]
+    M -->|"git + VM host on staging"| R["git_server.py + vmhost.py"]
+    M -->|"none"| N
+    P --> N
+    W --> N
+    R --> N
+```
+
 1. **Bootstrap the target minimally** — hostname, user, key. `sshd` is not touched:
    hardening it before the key is verified is the one mistake that loses the target.
 2. **`apt update`, then the tooling a fresh image does not ship.** No index means
@@ -42,17 +73,25 @@ manual steps say why they are manual, and the last drill is at the bottom.
    because `docker compose up` is what the stacks file does, and a host that gets
    Docker after its services exist would start them under a daemon nobody configured.
    The data disk, where a target has one, is mounted before this stage — it is operator
-   property and the runbook says how.
+   property and the runbook says how. A stack whose deployment declares an env file
+   needs that file placed by hand first; the file sharing stack is the current case
+   (`/srv/filebrowser/admin.env`, `0600`, and its directories owned by `1000:1000`;
+   see `docs/file-browser.md`). The stage refuses before starting it.
 9. **`deploy/caddy.py`, then the deployment's own file** — a route with no unit is a
    `502`, a unit with no route is invisible. `deploy/unpe.py` is that file on `dev`
    today; every deployment has one.
-10. **`deploy/monitor_pusher.py`, then `deploy/security.py`** — after the services
-    they observe exist. A pusher reporting on a unit that is not there pushes a
-    failure, and the security watch's first run should read a converged package set.
+10. **`deploy/monitor_pusher.py`, then `deploy/security.py`, then
+    `deploy/imagewatch.py`, then `deploy/reboot_schedule.py`** — after the services they
+    observe exist. A pusher reporting on a unit that is not there pushes a failure, the
+    security watch's first run should read a converged package set, and the imagewatch's
+    first run should read converged images. The cadence comes last of the
+    four because it is the only one that can restart the host: it declines until the
+    target's own predicates are healthy, and until a pending reboot is older than its
+    threshold.
 11. **The per-role stages, on the target the declaration gives them to** —
-    `deploy/monitor.py` on the prober, `deploy/watchdog.py` on the second sender,
-    `deploy/git_server.py` and `deploy/vmhost.py` on the scratch target. After the target
-    is otherwise itself, because each one gives it a fleet-wide role.
+    `deploy/monitor.py` on the prober, `deploy/watchdog.py` on the second sender, and
+    `deploy/git_server.py` plus `deploy/vmhost.py` on the scratch target. After the
+    target is otherwise itself, because each one gives it a fleet-wide role.
 12. **`deploy/backup.py` last** — the runner captures on its first scheduled run, and
     capturing a half-built target is worse than not capturing it. On `vault.example`
     the same file installs the copy's timer instead of capture units (that target
@@ -114,6 +153,15 @@ mistaken for the other:
 | the object store | `s3:https://s3.nl-ams.scw.cloud/fleet-backups/fleet`, versioned, deleted objects kept 30 days | every target's scheduled capture |
 | the durable copy | `vault.example:/srv/timemachine/fleet/restic` | `fleet-second-copy.timer`, weekly on Sunday 08:10, `Persistent=true`; refreshed by `fleet-backup second-copy` |
 
+```mermaid
+flowchart LR
+    T["Every target: sqlite / files / quiesced captures"] --> OS["s3-compatible object store — fleet-backups/fleet, versioned, 30-day expiry"]
+    OS -->|"daily restic copy"| M["staging.example — /srv/backup-mirror — CACHE, not a restore source of record"]
+    OS -->|"weekly pull, Sun 08:10"| S["vault.example — /srv/timemachine/fleet/restic — DURABLE second copy"]
+    OS -->|"restore"| R["restore into /var/tmp, then into place"]
+    S -->|"restore when the object store is unreachable"| R
+```
+
 The LAN mirror on `staging` is **not** one of them: it is a cache, rebuilt from the
 object store, and a restore that read it says so as a convenience, not as a copy.
 
@@ -152,6 +200,8 @@ uv run pyinfra inventory.py deploy/caddy.py          --limit <target>
 uv run pyinfra inventory.py deploy/unpe.py           --limit <target>   # the deployment's own file
 uv run pyinfra inventory.py deploy/monitor_pusher.py --limit <target>
 uv run pyinfra inventory.py deploy/security.py       --limit <target>
+uv run pyinfra inventory.py deploy/imagewatch.py      --limit <target>
+uv run pyinfra inventory.py deploy/reboot_schedule.py --limit <target>  # internal and scratch only
 
 # 5b. The per-role stages — only on the target the declaration gives them to.
 uv run pyinfra inventory.py deploy/monitor.py        --limit dev.example.com

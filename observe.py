@@ -199,6 +199,9 @@ def collect(name: str, target: dict) -> tuple[dict, str | None]:
     security = facts.SecurityStatus().process(
         ssh(name, facts.SecurityStatus.command).splitlines()
     )
+    imagewatch = facts.ImagewatchStatus().process(
+        ssh(name, facts.ImagewatchStatus.command).splitlines()
+    )
     git_mirror = facts.GitMirrorStatus().process(
         ssh(name, facts.GitMirrorStatus.command).splitlines()
     )
@@ -241,6 +244,7 @@ def collect(name: str, target: dict) -> tuple[dict, str | None]:
         # name would read as if it held the declaration rather than its output.
         "rendered_scope": rendered_scope,
         "security": security,
+        "imagewatch": imagewatch,
         "git_mirror": git_mirror,
         "etckeeper": etckeeper,
         "units": units,

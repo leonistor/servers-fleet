@@ -14,7 +14,8 @@ anyone relies on it.
 The system SHALL capture, off the target's own disk, every data path the
 inventory declares for a deployment that persists state. Content that a rebuild
 from the repository can recreate MUST NOT be captured, so the copy stays small
-enough to verify.
+enough to verify. A transfer deployment's content is not state; the
+configuration it keeps in order to serve that content is.
 
 #### Scenario: Deployment that persists state
 - **WHEN** a target hosts a deployment whose inventory entry declares persistence
@@ -25,6 +26,28 @@ enough to verify.
 - **WHEN** a path belongs to a deployment that a rebuild from the repository
   recreates — a static site, a compiled artefact, a container image
 - **THEN** it is not part of the capture set
+
+#### Scenario: Content that exists to be transferred
+
+- **WHEN** a deployment exists to receive and serve files a person transfers to it
+  or downloads from it
+- **THEN** the transferred content is covered by no capture, because the durable copy
+  is wherever the person keeps it and a restore recreates an empty transfer surface
+  rather than losing data
+
+#### Scenario: The configuration a transfer service keeps
+
+- **WHEN** such a deployment holds accounts, shares or settings that a restore could not
+  recreate from the transferred files
+- **THEN** they are declared as the deployment's data and captured, because they are
+  state even though the content they point at is not
+
+#### Scenario: The secret a transfer service holds
+
+- **WHEN** a deployment whose transferred content is not captured is guarded by a secret
+  file named in the declaration
+- **THEN** that file is still captured, because a secret file is captured on its own
+  account and not as the deployment's data
 
 ### Requirement: A live database is captured consistently
 

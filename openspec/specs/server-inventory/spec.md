@@ -295,23 +295,38 @@ public address, because only the reverse proxy may listen publicly.
 
 ### Requirement: A deployment declares its supervision and the unit that provides it
 
-A deployment SHALL declare how it stays running. Where a systemd unit supervises
-it, the declaration SHALL name that unit, and a deployment whose shape is
-`process` and whose supervision is `systemd` MUST name one. A deployment declared
-as unsupervised MUST say so rather than leave the field absent, because a reader
-cannot tell an oversight from a fact.
+A deployment SHALL declare how it stays running: `systemd` where a unit supervises it, `compose`
+where its own stack file is converged by the stacks deploy, or `n/a`/`none` where nothing runs it —
+never absent, because a reader cannot tell an oversight from a fact. A `systemd` deployment SHALL
+name its unit, and a `process` deployment declared `systemd` MUST name one. A `compose` deployment
+SHALL name its `stack` and declare `shape: container`.
 
 #### Scenario: A supervised process
+
 - **WHEN** a deployment's shape is `process` and a unit runs it
-- **THEN** the declaration names the unit, and the observation reports that unit's
-  state under that name
+- **THEN** the declaration names the unit, and the observation reports that unit's state under that
+  name
 
 #### Scenario: Unit claimed, none installed
+
 - **WHEN** a deployment names a unit that the target does not have
 - **THEN** the observation reports it as missing drift
 
 #### Scenario: Supervision omitted
+
 - **WHEN** a `process` deployment declares supervision `systemd` and no unit name
+- **THEN** validation refuses the declaration
+
+#### Scenario: A compose-supervised deployment
+
+- **WHEN** a deployment declares supervision `compose` and names its stack
+- **THEN** validation accepts it, the stacks deploy converges that stack on the deployment's target,
+  and the route probe over the public name is what reports it alive or dead
+
+#### Scenario: A compose deployment with no stack
+
+- **WHEN** a deployment declares supervision `compose` and names no stack, or declares a stack while
+  its supervision is not `compose`
 - **THEN** validation refuses the declaration
 
 ### Requirement: Operational agent secret files are declared by target
@@ -547,3 +562,56 @@ unmodified.
 
 - **WHEN** the observation collects these facts
 - **THEN** nothing on the target is written, restarted or installed
+
+### Requirement: An instrument is declared with where it runs
+
+An **instrument** SHALL be declared in `surface.INSTRUMENTS`, keyed by its name, with the
+`runs_on` it lives on (`workstation`, or a declared target's name), a one-line `purpose`, and the
+`source` path or repository that holds it. It MUST NOT carry a deployment, a route, a permit, a
+capture or an observer, and its absence MUST NOT be reported as a drift finding: nothing here
+executes it.
+
+#### Scenario: A workstation utility is declared
+
+- **WHEN** an instrument is added to `INSTRUMENTS` and `surface.py --validate` runs
+- **THEN** it is reported among the declared instruments, and no deployment, route, capture or
+  listener is created for it
+
+#### Scenario: An instrument names somewhere the fleet does not hold
+
+- **WHEN** an entry sets `runs_on` to a name that is neither `workstation` nor a declared target
+- **THEN** validation refuses it, naming the target it could not find
+
+#### Scenario: An instrument is missing a field
+
+- **WHEN** an entry declares no `source`, or an empty `purpose`
+- **THEN** validation refuses it, naming the instrument and the field it owes
+
+#### Scenario: An instrument is never observed
+
+- **WHEN** `observe.py` runs with the declaration holding an instrument
+- **THEN** the snapshot carries no observation for it, and drift reports nothing about it
+
+### Requirement: An app declares its one-line purpose
+
+An app's `DEPLOYMENTS` entry SHALL declare a non-empty one-line `purpose`, stating what the app is for
+in the fleet, so a view can name it without reading its unit, its routes or its shape.
+`surface.py --validate` SHALL refuse an entry whose purpose is absent or empty, and the purpose MUST
+NOT restate a value the entry already declares.
+
+#### Scenario: An app with a purpose
+
+- **WHEN** a deployment declares its purpose
+- **THEN** the subject row for that app carries it, and the overview and the app's page show it
+  verbatim
+
+#### Scenario: A deployment with no purpose
+
+- **WHEN** an entry omits `purpose`, or declares an empty one
+- **THEN** validation refuses the declaration and names the deployment and the field it owes
+
+#### Scenario: A purpose changes nothing else
+
+- **WHEN** an entry's purpose is edited
+- **THEN** its target, shape, exposure, supervision, routes, captures and permits are unchanged, and
+  validation still passes

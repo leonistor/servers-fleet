@@ -1,4 +1,14 @@
 import type { FleetPayload, Meta, NodeDetail } from './types';
+import { parseSubjects } from './subjects';
+import {
+  eventsUrl,
+  narrowEvents,
+  parseEventsPayload,
+  parseSchedulePayload,
+  type EventsPayload,
+  type EventsQuery,
+  type SchedulePayload,
+} from './events';
 
 // Where a payload came from. The fleet picks the tier; node detail is fetched from
 // the same tier and never falls through to another one, so one screen never mixes
@@ -43,6 +53,18 @@ function checkSchema<T extends { schema_version?: number }>(value: unknown): T {
 function checkFleet(value: unknown): FleetPayload {
   const p = checkSchema<FleetPayload>(value);
   if (!Array.isArray(p.nodes)) throw new Error('payload has no nodes');
+  // `subjects` is additive to schema 1: a payload written before it — the committed
+  // sample, an older bundle — means "no subjects", not a broken payload. A row the
+  // reader cannot make sense of is a fault, not a row to drop in silence: a ledger
+  // that quietly loses a subject would read as a fleet that declares fewer.
+  const parsed = parseSubjects(p.subjects);
+  if (parsed.unreadable > 0) {
+    throw new Error(`${parsed.unreadable} subject row(s) in the payload could not be read`);
+  }
+  p.subjects = parsed.subjects;
+  // `feed` is additive too. Keep an absent block absent: the band says the feed was
+  // not in this payload rather than drawing a zero it did not read.
+  if (p.feed === undefined) p.feed = null;
   return p;
 }
 
@@ -84,4 +106,26 @@ export async function loadMeta(): Promise<Meta | null> {
   } catch {
     return null;
   }
+}
+
+// The feed and the schedule are read from the same service and under the same rule
+// as the fleet: the answer must be JSON and must carry the schema version. The
+// window, the target and the kind are the service's to apply; a bundle has no query
+// endpoint, so its frozen `events.json` is narrowed here instead.
+export async function loadEvents(query: EventsQuery, source: Source): Promise<Loaded<EventsPayload>> {
+  const url = source === 'live' ? eventsUrl(query) : source === 'bundle' ? bundleUrl('events.json') : '/mock/events.json';
+  const payload = parseEventsPayload(await getJson(url));
+  if (payload.schemaVersion !== SUPPORTED_SCHEMA) {
+    throw new Error(`${url}: schema_version ${payload.schemaVersion} is not ${SUPPORTED_SCHEMA}`);
+  }
+  return { payload: source === 'live' ? payload : narrowEvents(payload, query), source };
+}
+
+export async function loadSchedule(source: Source): Promise<Loaded<SchedulePayload>> {
+  const url = source === 'live' ? '/api/schedule' : source === 'bundle' ? bundleUrl('schedule.json') : '/mock/schedule.json';
+  const payload = parseSchedulePayload(await getJson(url));
+  if (payload.schemaVersion !== SUPPORTED_SCHEMA) {
+    throw new Error(`${url}: schema_version ${payload.schemaVersion} is not ${SUPPORTED_SCHEMA}`);
+  }
+  return { payload, source };
 }

@@ -7,7 +7,7 @@ shell out to, so the render is checked structurally and — when PyYAML is prese
 reason rather than a dependency being added for a test.
 """
 
-import json
+
 import unittest
 
 import monitor_config
@@ -65,10 +65,28 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(len(rendered), len(surface.ROUTES))
 
     def test_each_endpoint_is_grouped_by_its_target(self):
-        targets = {route["host"]: route["target"] for route in surface.ROUTES}
+        declared = {route["host"]: route for route in surface.ROUTES}
         for entry in _entries(_sections(monitor_config.render())["endpoints"]):
-            self.assertEqual(entry["group"], _slug(targets[entry["name"]]))
-            self.assertEqual(entry["url"], f"https://{entry['name']}")
+            route = declared[entry["name"]]
+            self.assertEqual(entry["group"], _slug(route["target"]))
+            self.assertEqual(
+                entry["url"],
+                f"https://{entry['name']}{route.get('probe_path') or ''}",
+            )
+
+    def test_a_declared_probe_path_is_requested(self):
+        routes = [{"host": "app.example", "target": "apps.example.com",
+                   "deployment": "board", "upstream": {"kind": "port", "value": 3210},
+                   "probe_path": "/health"}]
+        entry = monitor_config.endpoints(routes=routes)[0]
+        self.assertEqual(entry["url"], "https://app.example/health")
+        self.assertIn("[STATUS] == 200", entry["conditions"])
+
+    def test_a_route_without_a_probe_path_is_unchanged(self):
+        routes = [{"host": "app.example", "target": "apps.example.com",
+                   "deployment": "board", "upstream": {"kind": "port", "value": 3210}}]
+        entry = monitor_config.endpoints(routes=routes)[0]
+        self.assertEqual(entry["url"], "https://app.example")
 
     def test_a_removed_route_disappears(self):
         deployment = "demo-site"
@@ -139,22 +157,28 @@ class Endpoints(unittest.TestCase):
 class StatusExpectation(unittest.TestCase):
     def test_a_declared_expectation_reaches_the_condition(self):
         by_name = {e["name"]: e for e in monitor_config.endpoints()}
-        self.assertEqual(by_name["files.example.net"]["conditions"][0], "[STATUS] < 500")
+        self.assertEqual(by_name["board-files.example.net"]["conditions"][0], "[STATUS] < 500")
         self.assertEqual(by_name["shop.example.org"]["conditions"][0], "[STATUS] == 200")
+
+    def test_a_listing_route_asserts_success(self):
+        # `/` answers with a listing now; a 404 means the document root is gone, so
+        # the probe asserts 200 rather than "not broken".
+        by_name = {e["name"]: e for e in monitor_config.endpoints()}
+        self.assertEqual(by_name["files.example.net"]["conditions"][0], "[STATUS] == 200")
 
 
 class PushEndpoints(unittest.TestCase):
-    def test_every_pushing_target_renders_three_external_endpoints_each(self):
+    def test_every_pushing_target_renders_four_external_endpoints_each(self):
         entries = _entries(_sections(monitor_config.render())["external-endpoints"])
         pushers = [
             target for target in surface.TARGETS
             if any(entry["path"] == surface.PUSHER_ENV
                    for entry in surface.HOST_ENV_FILES.get(target, []))
         ]
-        # A target that declares no pusher credential gets no endpoint: three silent
+        # A target that declares no pusher credential gets no endpoint: four silent
         # heartbeats would page about a target never told to speak (D40).
         self.assertEqual(len(pushers), len(surface.TARGETS) - len(surface.NO_PUSHER))
-        self.assertEqual(len(entries), 3 * len(pushers))
+        self.assertEqual(len(entries), 4 * len(pushers))
 
         by_key = {(entry["group"], entry["name"]): entry for entry in entries}
         text = monitor_config.render()
@@ -164,13 +188,17 @@ class PushEndpoints(unittest.TestCase):
             backup = by_key[(slug, "backup")]
             host = by_key[(slug, "host")]
             security = by_key[(slug, "security")]
+            imagewatch = by_key[(slug, "imagewatch")]
             self.assertEqual(backup["interval"], "26h")
             self.assertEqual(host["interval"], "3h")
             # The security watch is weekly, so its absence limit must clear a
             # cycle; it matches the drift staleness rule.
             self.assertEqual(security["interval"], "192h")
+            # The imagewatch runs weekly on its own day, so it shares the
+            # security heartbeat and the drift staleness limit.
+            self.assertEqual(imagewatch["interval"], "192h")
             # The interval sits under `heartbeat:`; the token is a reference,
-            # never a value, and is the same for a target's three endpoints.
+            # never a value, and is the same for a target's four endpoints.
             self.assertIn(
                 f"  - name: backup\n"
                 f"    group: {slug}\n"
@@ -189,6 +217,14 @@ class PushEndpoints(unittest.TestCase):
             )
             self.assertIn(
                 f"  - name: security\n"
+                f"    group: {slug}\n"
+                f"    token: {token}\n"
+                f"    heartbeat:\n"
+                f"      interval: 192h\n",
+                text,
+            )
+            self.assertIn(
+                f"  - name: imagewatch\n"
                 f"    group: {slug}\n"
                 f"    token: {token}\n"
                 f"    heartbeat:\n"
@@ -230,7 +266,7 @@ class PushEndpoints(unittest.TestCase):
             ("second.example",), targets=targets, host_env_files=host_env_files,
         )
         self.assertEqual(groups(remaining), {"second-example"})
-        self.assertEqual({entry["name"] for entry in remaining}, {"backup", "host", "security"})
+        self.assertEqual({entry["name"] for entry in remaining}, {"backup", "host", "security", "imagewatch"})
 
     def test_the_push_key_matches_gatus_group_and_name_rules(self):
         # config/key/key.go: sanitize(group) + "_" + sanitize(name), lowercased.
@@ -252,15 +288,29 @@ class Secrets(unittest.TestCase):
         self.assertNotIn("je_", monitor_config.alert_body())
         self.assertIn("token: ${", text)
         self.assertIn("${GATUS_TOKEN_", text)
-        self.assertIn("Authorization: Bearer ${JE_KEY}", text)
-        self.assertIn("${JE_FROM}", text)
-        self.assertIn("${JE_TO}", text)
+        # The channel credential is no longer in this file: the relay reads it from
+        # the environment, so what the prober carries is the relay's own token.
+        self.assertNotIn("JE_KEY", text)
+        self.assertIn("X-Fleet-Relay: ${FLEET_RELAY_TOKEN}", text)
+
+    def test_the_alert_goes_to_the_loopback_relay(self):
+        text = monitor_config.render()
+        self.assertIn(f'url: "http://127.0.0.1:{monitor_config.RELAY_PORT}/alert"', text)
+        self.assertNotIn("mail-provider.app", text)
+        self.assertEqual(monitor_config.relay_url(),
+                         f"http://127.0.0.1:{monitor_config.RELAY_PORT}/alert")
 
 
 class AlertBody(unittest.TestCase):
-    # A quote-free sample: gatus substitutes placeholders verbatim, so a value
-    # carrying a quote is the one input that would break the JSON. That is
-    # recorded in `monitor_config.alert_body`, not pretended away here.
+    """The body is a contract with `fleet_relay.parse_alert`, and both halves are
+    held together in `tests/test_fleet_relay.py` § Contract.
+
+    Line-oriented rather than JSON on purpose: gatus substitutes `[...]` verbatim
+    with no escaping, so a quote or a newline inside an error used to invalidate
+    the JSON document and lose the alert. Here the free-text field is last, so a
+    value that carries either is still delivered.
+    """
+
     SAMPLE = {
         "[ENDPOINT_NAME]": "shop.example.org",
         "[ENDPOINT_GROUP]": "storefront-example-com",
@@ -269,27 +319,42 @@ class AlertBody(unittest.TestCase):
         "[ALERT_TRIGGERED_OR_RESOLVED]": "TRIGGERED",
     }
 
-    def test_placeholder_substitution_yields_valid_json(self):
+    def test_the_body_is_four_fields_then_the_detail(self):
+        self.assertEqual(monitor_config.alert_body().splitlines(), [
+            "[ALERT_TRIGGERED_OR_RESOLVED]",
+            "[ENDPOINT_NAME]",
+            "[ENDPOINT_GROUP]",
+            "[ENDPOINT_URL]",
+            "[RESULT_ERRORS]",
+        ])
+
+    def test_placeholder_substitution_yields_the_fields_in_order(self):
         body = monitor_config.alert_body()
-        self.assertNotIn("\n", body, "the body must stay one line")
         for placeholder, value in self.SAMPLE.items():
-            self.assertIn(placeholder, body)
             body = body.replace(placeholder, value)
         for placeholder in self.SAMPLE:
             self.assertNotIn(placeholder, body, f"{placeholder} was not substituted")
+        lines = body.splitlines()
+        self.assertEqual(lines[0], "TRIGGERED")
+        self.assertEqual(lines[1], "shop.example.org")
+        self.assertEqual(lines[3], "https://shop.example.org")
+        self.assertIn("502", lines[4])
 
-        parsed = json.loads(body)  # raises if a substitution broke the JSON
-        self.assertEqual(parsed["from"], "${JE_FROM}")
-        self.assertEqual(parsed["to"], ["${JE_TO}"])
-        self.assertIn("shop.example.org", parsed["subject"])
-        self.assertIn("502", parsed["text"])
+    def test_a_quote_in_the_error_still_produces_five_lines(self):
+        body = monitor_config.alert_body().replace(
+            "[RESULT_ERRORS]", 'condition not met: body == pat("ok")')
+        self.assertEqual(len(body.splitlines()), 5)
+        self.assertIn('"ok"', body)
 
-    def test_the_tested_body_is_the_rendered_body(self):
-        # The body has no single quotes, so render embeds it verbatim.
-        self.assertIn(
-            "body: '" + monitor_config.alert_body() + "'",
-            monitor_config.render(),
-        )
+    def test_the_rendered_body_is_a_literal_block_not_a_folded_line(self):
+        # A folded scalar would turn the newlines into spaces and collapse the
+        # four fields into one; the literal block is what keeps them apart.
+        lines = monitor_config.render().splitlines()
+        self.assertIn("    body: |", lines)
+        start = lines.index("    body: |")
+        block = lines[start + 1:start + 6]
+        self.assertEqual([line.strip() for line in block],
+                         monitor_config.alert_body().splitlines())
 
 
 class Yaml(unittest.TestCase):

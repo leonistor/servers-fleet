@@ -1423,6 +1423,60 @@ class SecurityRecord(unittest.TestCase):
         self.assertIn("unreadable", findings[0]["detail"])
 
 
+class ImagewatchRecord(unittest.TestCase):
+    """The imagewatch record drift owns: a record that exists and is bad.
+
+    Absence is the heartbeat's job; these tests pin that boundary so a staged
+    rollout does not report targets as drifted for a scan they do not run yet.
+    """
+
+    NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
+
+    def record(self, **fields):
+        return {"present": True, **fields}
+
+    def findings(self, **fields):
+        return drift.imagewatch_findings(
+            {"target": "staging.example", "imagewatch": self.record(**fields)},
+            "staging.example", self.NOW,
+        )
+
+    def test_an_absent_record_is_not_drift(self):
+        findings = drift.imagewatch_findings({"target": "staging.example"}, "staging.example", self.NOW)
+        self.assertEqual(findings, [])
+
+    def test_a_record_that_is_not_present_is_not_drift(self):
+        snapshot = {"target": "staging.example", "imagewatch": {"present": False}}
+        self.assertEqual(drift.imagewatch_findings(snapshot, "staging.example", self.NOW), [])
+
+    def test_a_failed_run_is_a_finding_naming_the_error(self):
+        findings = self.findings(
+            result="failed", error="scan of x: exit 4",
+            last_success="2026-11-10T09:00:00+00:00",
+        )
+        self.assertEqual([f["category"] for f in findings], ["security"])
+        self.assertEqual([f["subject"] for f in findings], ["imagewatch-run"])
+        self.assertIn("exit 4", findings[0]["detail"])
+
+    def test_a_success_older_than_the_cycle_is_stale(self):
+        findings = self.findings(result="ok", last_success="2026-11-01T09:00:00+00:00")
+        self.assertEqual([f["category"] for f in findings], ["security"])
+        self.assertIn("old", findings[0]["detail"])
+
+    def test_a_fresh_success_is_clean(self):
+        self.assertEqual(self.findings(result="ok", last_success="2026-11-10T09:00:00+00:00"), [])
+
+    def test_a_record_without_a_success_is_reported(self):
+        findings = self.findings(result="ok")
+        self.assertEqual([f["category"] for f in findings], ["security"])
+        self.assertIn("no success", findings[0]["detail"])
+
+    def test_an_unreadable_timestamp_is_reported_rather_than_ignored(self):
+        findings = self.findings(result="ok", last_success="yesterday")
+        self.assertEqual([f["category"] for f in findings], ["security"])
+        self.assertIn("unreadable", findings[0]["detail"])
+
+
 class MirrorRecord(unittest.TestCase):
     """The second copy's record: the same boundary as the security watch's.
 

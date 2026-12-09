@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""fleet-reboot: reboot this target inside the declared window, or say why not.
+
+Installed on a scheduled target as `/usr/local/bin/fleet-reboot` and driven by one
+unit pair: `fleet-reboot.service` on a `fleet-reboot.timer` whose `OnCalendar`
+carries the declared window and this target's offset. Everything target-specific is
+in `/etc/fleet-reboot/scope.json`, rendered from `surface.REBOOT` by
+`deploy/reboot_schedule.py`; this script holds no host name, no clock and no window.
+
+Why a runner rather than `systemctl reboot` in the unit: a reboot is the one step
+that cannot be undone, so it goes through the same refusals as the operator's
+`deploy/reboot.py` — the flag is present, the flag is old enough, the target is not
+already in trouble, and this window has not rebooted it once already. A timer that
+reboots because the clock says so is a timer that reboots a target that is already
+degraded.
+
+What it deliberately does not do: read another target's state, ask the prober, or
+hold a lock the boot cannot clear. A target's own health is what it can prove about
+itself, and a decline caused by that health is reported by the pusher that already
+watches it — the two refusals it cannot make visible, "too young" and "already done
+this window", are recorded here and are not news.
+
+Usage:
+    fleet-reboot              # decide, and reboot if the decision is yes
+    fleet-reboot --dry-run    # print the decision, reboot nothing, write nothing
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+CONFIG_DIR = pathlib.Path("/etc/fleet-reboot")
+SCOPE_FILE = CONFIG_DIR / "scope.json"
+DEFAULT_STATE_FILE = pathlib.Path("/var/lib/fleet-reboot/state.json")
+
+# The host predicates are the pusher's, imported from the runner that owns them
+# rather than copied: a target that is losing data or serving an error is not a
+# target to restart.
+MONITOR = pathlib.Path("/usr/local/bin/fleet-monitor")
+
+# A run inside this window already rebooted the target; the timer must not try
+# again if the flag somehow survived (a second pending package, a stuck boot).
+# Longer than the window so a 03:00 reboot and a 03:45 retry cannot both fire.
+REBOOT_COOLDOWN = timedelta(hours=20)
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def fail(message: str) -> "SystemExit":
+    return SystemExit(f"fleet-reboot: {message}")
+
+
+# ------------------------------------------------------------------ configuration
+
+
+def load_scope(path: pathlib.Path = SCOPE_FILE) -> dict:
+    try:
+        document = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise fail(f"{path} is missing; apply deploy/reboot_schedule.py to this target") from None
+    except json.JSONDecodeError as error:
+        raise fail(f"{path} is not valid JSON: {error}") from None
+    if not isinstance(document, dict) or "threshold_hours" not in document:
+        raise fail(f"{path} carries no threshold_hours")
+    return document
+
+
+def flag_age_hours(flag: pathlib.Path, moment: datetime | None = None) -> float | None:
+    """How long this target has owed a reboot, or None when it owes none.
+
+    The file's mtime is the moment the kernel or a library was installed and the
+    running system stopped matching it; `/var/run/reboot-required.pkgs` names what
+    asked. An unreadable mtime is None, never zero — "no flag" and "cannot tell" are
+    different facts about a target about to restart.
+    """
+    moment = moment or now()
+    try:
+        recorded = datetime.fromtimestamp(flag.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return None
+    return max(0.0, (moment - recorded).total_seconds() / 3600)
+
+
+# -------------------------------------------------------------------- the decision
+
+
+def decide(*, age_hours: float | None, threshold_hours: int, host_ok: bool = True,
+           rebooted_hours_ago: float | None = None) -> tuple[bool, str]:
+    """`(should_reboot, reason)`, in the order a reader would ask the questions."""
+    if age_hours is None:
+        return False, "declined: no pending reboot"
+    if age_hours < threshold_hours:
+        return False, (f"declined: pending {age_hours:.0f}h, threshold is "
+                       f"{threshold_hours}h")
+    if not host_ok:
+        return False, "declined: this target is already reporting a problem"
+    if rebooted_hours_ago is not None and rebooted_hours_ago < REBOOT_COOLDOWN.total_seconds() / 3600:
+        return False, (f"declined: this target rebooted {rebooted_hours_ago:.1f}h ago, "
+                       "inside the cooldown")
+    return True, (f"rebooting: pending {age_hours:.0f}h, threshold {threshold_hours}h")
+
+
+def read_state(path: pathlib.Path) -> dict:
+    try:
+        document = json.loads(path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def write_state(path: pathlib.Path, document: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+    os.replace(temporary, path)
+
+
+def parse_timestamp(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+# ------------------------------------------------------------------ host predicates
+
+
+def host_state(units) -> tuple[bool, str]:
+    """The pusher's own host decision, imported rather than reimplemented.
+
+    A target whose filesystem is full or whose unit is dead declines its reboot:
+    restarting it would lose the evidence and probably not fix anything. When the
+    pusher is not installed there is nothing to ask, and the answer is "no known
+    problem" rather than a silent veto.
+    """
+    if not MONITOR.is_file():
+        return True, "fleet-monitor is not installed; host predicates not checked"
+    try:
+        spec = importlib.util.spec_from_file_location("fleet_monitor", MONITOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.host_decision(module.collect_host(list(units or [])))
+    except Exception as error:  # noqa: BLE001 - a broken import must not veto a reboot forever
+        return True, f"host predicates could not be read ({error}); not checked"
+
+
+# ------------------------------------------------------------------------- actions
+
+
+def cmd_run(scope: dict, *, dry_run: bool) -> int:
+    moment = now()
+    state_path = pathlib.Path(scope.get("state_file") or DEFAULT_STATE_FILE)
+    threshold = int(scope["threshold_hours"])
+    flag = pathlib.Path(scope.get("flag") or "/var/run/reboot-required")
+
+    age = flag_age_hours(flag, moment)
+    state = read_state(state_path)
+    last_attempt = parse_timestamp(state.get("last_attempt"))
+    rebooted_hours_ago = ((moment - last_attempt).total_seconds() / 3600
+                          if last_attempt is not None else None)
+    healthy, host_text = host_state(scope.get("units") or [])
+
+    should, reason = decide(age_hours=age, threshold_hours=threshold, host_ok=healthy,
+                            rebooted_hours_ago=rebooted_hours_ago)
+    target = scope.get("target") or "this target"
+    print(f"{target}: {reason}")
+    if not healthy:
+        print(f"{target}: host predicates — {host_text}")
+
+    if not should:
+        if not dry_run:
+            write_state(state_path, {**state, "last_decision": {
+                "at": moment.isoformat(timespec="seconds"),
+                "decision": "declined", "reason": reason}})
+        return 0
+
+    if dry_run:
+        print(f"{target}: would reboot now (dry-run)")
+        return 0
+
+    # Recorded before the reboot so a target that comes back with the flag still
+    # present declines its own retry instead of looping through the window.
+    write_state(state_path, {
+        **state,
+        "last_attempt": moment.isoformat(timespec="seconds"),
+        "last_decision": {"at": moment.isoformat(timespec="seconds"),
+                          "decision": "rebooted", "reason": reason},
+    })
+    subprocess.run(["systemctl", "reboot"], check=False)
+    print(f"{target}: reboot issued")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="fleet-reboot")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the decision and reboot nothing")
+    args = parser.parse_args(argv)
+    return cmd_run(load_scope(), dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except SystemExit as exit_signal:
+        if isinstance(exit_signal.code, str):
+            print(exit_signal.code, file=sys.stderr)
+            raise SystemExit(1) from None

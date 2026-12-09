@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Fleet">
+  <title>Fleet: one declaration, four targets</title>
+  <g fill="none" stroke="#3c82f7" stroke-opacity="0.55" stroke-width="4.5" stroke-linecap="round">
+    <path d="M64 64 36 36M64 64l28-28M64 64 36 92M64 64l28 28"/>
+  </g>
+  <g fill="#3c82f7">
+    <circle cx="36" cy="36" r="10.5"/>
+    <circle cx="92" cy="36" r="10.5"/>
+    <circle cx="36" cy="92" r="10.5"/>
+    <circle cx="92" cy="92" r="10.5"/>
+  </g>
+  <rect x="55.5" y="55.5" width="17" height="17" rx="3" transform="rotate(45 64 64)" fill="#38bdf8"/>
+</svg>

@@ -8,16 +8,25 @@ before it runs.
 
 Every declared route becomes one HTTP endpoint, named after its hostname and
 grouped by the target that serves it. One assumption is load-bearing and is
-stated rather than hidden: **a route is probed over `https://<host>`, whatever
-its upstream kind.** A `file` or `port` upstream is what Caddy serves behind the
-TLS terminator, so a probe of `https://<host>` exercises the public TLS path —
-the same path a visitor takes, certificate included. A `502` from Caddy is a
-complete HTTP response, so the status assertion is what makes a
-broken-but-reachable site fail; a reachability probe would call it up.
+stated rather than hidden: **a route is probed over `https://<host>`**, or
+`https://<host><probe_path>` when the route declares an unauthenticated path the
+app answers itself. A `file` or `port` upstream is what Caddy serves behind the
+TLS terminator, so a probe of the route exercises the public TLS path — the same
+path a visitor takes, certificate included. A `502` from Caddy is a complete HTTP
+response, so the status assertion is what makes a broken-but-reachable site fail;
+a reachability probe would call it up.
 
 Push endpoints carry a `token` read from the environment at run time
 (`${GATUS_TOKEN_<SLUG>}`), never a literal: the unit's `EnvironmentFile` supplies
 it. This module must never emit a token value, and neither must its tests.
+
+Alerts do not go to the channel from here. gatus can only substitute placeholders
+into a string, so a quote inside `[RESULT_ERRORS]` would invalidate a JSON body and
+a rendered layout is impossible; `fleet-relay` on the same target parses this body,
+escapes the values and posts the fleet's message shape instead. The body below is
+therefore **line-oriented**: four fields, then the free-text detail last, so only a
+newline inside an error can shift anything, and the error is the part that loses
+nothing when it does.
 
 Confirmations against the upstream README at tag `v5.38.0`
 (https://raw.githubusercontent.com/TwiN/gatus/v5.38.0/README.md): push endpoints
@@ -30,8 +39,6 @@ facts.
 """
 
 from __future__ import annotations
-
-import json
 
 import surface
 
@@ -62,10 +69,16 @@ STORAGE_PATH = "/var/lib/gatus/data.db"
 # `surface.NO_PUSHER` reason renders no heartbeat endpoints at all (D40).
 PUSH_ENV = surface.PUSHER_ENV
 
-# The one declared delivery channel. The key and the addresses are read from the
-# environment by name; the credential lives in a `0400 root` EnvironmentFile the
-# deploy file installs, never in this repository.
-ALERT_URL = "https://mail-provider.app/api/v1/send"
+# The relay that renders alerts before the channel sees them. Loopback only: this
+# socket sends mail, so the prober must not expose it, and the declaration routes
+# nothing to it. The port is one constant shared with `deploy/monitor.py`, which
+# renders the unit and the URL from it.
+RELAY_ADDRESS = "127.0.0.1"
+RELAY_PORT = 9199
+
+# The header the relay demands, read from the prober's own environment file. gatus
+# substitutes `${VAR}` from its `EnvironmentFile`, so no value is ever rendered.
+RELAY_TOKEN_VAR = "FLEET_RELAY_TOKEN"
 
 # A nightly run plus slack, so a missed window alerts within a day rather than
 # three: the interval must exceed 24h or it races the run, and 26h lands the
@@ -93,26 +106,30 @@ SUCCESS_THRESHOLD = 2
 MINIMUM_REMINDER_INTERVAL = "6h"
 
 
-def alert_body() -> str:
-    """The single-line JSON body the `custom` alert POSTs, placeholders intact.
+def relay_url() -> str:
+    """The loopback URL gatus posts an alert to."""
+    return f"http://{RELAY_ADDRESS}:{RELAY_PORT}/alert"
 
-    Returned as one line because gatus substitutes the `[...]` placeholders into
-    the string verbatim, with no escaping. That is also the caveat: an
-    `[RESULT_ERRORS]` value containing a double quote would produce invalid JSON.
-    gatus does not escape it for us, so that possibility is recorded rather than
-    pretended away. The test substitutes a quote-free sample; a quoted error from
-    a real upstream is the one input that can break this body.
+
+def alert_body() -> str:
+    """The alert body, placeholders intact: four fields, then the detail.
+
+    Line-oriented rather than JSON, and that is the whole point. gatus substitutes
+    `[...]` verbatim with no escaping, so in a JSON body a double quote or a
+    newline inside `[RESULT_ERRORS]` invalidates the document and loses the alert;
+    here only a newline shifts anything, and the field it shifts is the free-text
+    one at the end, which the relay reads as "the rest of the body" and quotes in
+    full. `fleet_relay.parse_alert` is the other half of this contract, and a test
+    holds both sides together.
     """
-    return json.dumps(
-        {
-            "from": "${JE_FROM}",
-            "to": ["${JE_TO}"],
-            "subject": "[fleet] [ALERT_TRIGGERED_OR_RESOLVED]: [ENDPOINT_NAME]",
-            "text": (
-                "[ALERT_TRIGGERED_OR_RESOLVED]: [ENDPOINT_NAME] "
-                "([ENDPOINT_GROUP]) [ENDPOINT_URL] - [RESULT_ERRORS]"
-            ),
-        }
+    return "\n".join(
+        [
+            "[ALERT_TRIGGERED_OR_RESOLVED]",
+            "[ENDPOINT_NAME]",
+            "[ENDPOINT_GROUP]",
+            "[ENDPOINT_URL]",
+            "[RESULT_ERRORS]",
+        ]
     )
 
 
@@ -134,7 +151,7 @@ def push_key(target: str, kind: str) -> str:
     each replaced by `-` (the joining underscore survives). One definition here so
     the pusher's URL and the rendered endpoint cannot drift apart.
     """
-    if kind not in ("backup", "host", "security"):
+    if kind not in ("backup", "host", "security", "imagewatch"):
         raise ValueError(f"unknown push kind {kind!r}")
 
     def sanitize(text: str) -> str:
@@ -163,7 +180,7 @@ def endpoints(routes=None, targets=None) -> list[dict]:
             {
                 "name": route["host"],
                 "group": _group(route["target"]),
-                "url": f"https://{route['host']}",
+                "url": f"https://{route['host']}{route.get('probe_path') or ''}",
                 "interval": PROBE_INTERVAL,
                 "conditions": [
                     f"[STATUS] {route.get('expect_status', '== 200')}",
@@ -175,8 +192,8 @@ def endpoints(routes=None, targets=None) -> list[dict]:
 
 
 def external_endpoints(pusher_targets=None, targets=None, host_env_files=None) -> list[dict]:
-    """Three push endpoints per target that runs the pusher, named `backup`, `host`
-    and `security`.
+    """Four push endpoints per target that runs the pusher, named `backup`, `host`,
+    `security` and `imagewatch`.
 
     The name is the kind alone because the group already names the target: the
     derived key reads `<slug>_backup`, not `<slug>_backup-<slug>`.
@@ -228,6 +245,15 @@ def external_endpoints(pusher_targets=None, targets=None, host_env_files=None) -
                 "failure_threshold": 1,
             }
         )
+        result.append(
+            {
+                "name": "imagewatch",
+                "group": slug,
+                "token": token,
+                "heartbeat": SECURITY_HEARTBEAT,
+                "failure_threshold": 1,
+            }
+        )
     return result
 
 
@@ -269,15 +295,16 @@ def render(routes=None, targets=None, pusher_targets=None, host_env_files=None) 
     lines += [
         "alerting:",
         "  custom:",
-        f'    url: "{ALERT_URL}"',
+        f'    url: "{relay_url()}"',
         "    method: POST",
         "    headers:",
-        "      Content-Type: application/json",
-        "      Authorization: Bearer ${JE_KEY}",
-        # Single-quoted YAML holds the JSON verbatim; the body has no single
-        # quotes, so no escaping is needed. Doubling guards the impossible case.
-        "    body: '" + alert_body().replace("'", "''") + "'",
+        "      Content-Type: text/plain",
+        f"      X-Fleet-Relay: ${{{RELAY_TOKEN_VAR}}}",
+        # A literal block keeps the newlines the line-oriented body depends on;
+        # a folded scalar would turn them into spaces and collapse the four fields.
+        "    body: |",
     ]
+    lines += [f"      {line}" for line in alert_body().splitlines()]
 
     lines.append("endpoints:")
     for endpoint in endpoints(routes, targets):

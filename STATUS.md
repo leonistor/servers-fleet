@@ -3,11 +3,11 @@
 
 # servers — status
 
-**State: `in-flight`** — 1 active change(s): `public-replica`. Run `openspec status --all`.
+**State: `in-flight`** — 4 active change(s): `app-layer-scan`, `dev-subdomain-delegation`, `housekeeping`, `reboot-cadence`. Run `openspec status --all`.
 
-Generated 2026-12-01 12:07; regenerate with `uv run python status.py`.
+Generated 2026-12-08 15:50; regenerate with `uv run python status.py`.
 
-## Capabilities — 20 specs, 174 requirements
+## Capabilities — 21 specs, 216 requirements
 
 | Spec | What it is | Requirements |
 | --- | --- | --- |
@@ -16,30 +16,53 @@ Generated 2026-12-01 12:07; regenerate with `uv run python status.py`.
 | `config-history` | `/etc` is configuration a rebuild must get back. | 3 |
 | `data-backup` | Keeps the fleet's unreproducible data recoverable: what is captured, how a consistent copy is taken while a service… | 23 |
 | `edge-config` | Keeps the reverse proxy honest: what it serves is derived from the declared routes, a hostname change is a declaration… | 7 |
-| `fleet-console` | Renders the declared fleet and its observations as one read-only screen — the topology, each target's state, the… | 11 |
+| `fleet-console` | Renders the declared fleet and its observations as one read-only screen — the topology, each target's state, the… | 22 |
 | `fleet-dashboard` | The fleet's read-only view over every **subject** — a target, a stack, an app or an instrument — so that what is… | 5 |
 | `git-server` | The fleet's own definition — `surface.py`, every deploy file, every decision — must survive the laptop it was written… | 8 |
-| `monitoring` | The fleet proves its own liveness: a declared route is probed with an assertion that a broken-but-reachable site fails,… | 11 |
-| `project-onboarding` | A project declares what it knows about itself in a `fleet.toml` beside its code, and onboarding renders the fleet side… | 5 |
+| `monitoring` | The fleet proves its own liveness: a declared route is probed with an assertion that a broken-but-reachable site fails,… | 18 |
+| `project-onboarding` | A project declares what it knows about itself in a `fleet.toml` beside its code, and onboarding renders the fleet side… | 6 |
 | `project-status` | Publishes what the project's OpenSpec tree already knows — capabilities, work in flight, what shipped, spec health — as… | 9 |
+| `public-replica` | The repository holds applied method, and the method is worth showing. | 7 |
 | `recovery` | A target that is lost is rebuilt from this repository and its data is restored from the backup repository, in a… | 12 |
 | `retire-shelter` | Takes things out of the fleet: a deletion happens only against a verified archive, the service that matters is… | 6 |
-| `security-watch` | What four Debian targets are running that somebody already knows how to attack, and whether the path that fixes them… | 7 |
-| `server-inventory` | Declares what the fleet is supposed to contain — targets, routes, deployments, data — and keeps that declaration… | 25 |
-| `stacks` | A personal-stacks host runs small self-hosted services as compose stacks. | 3 |
+| `security-watch` | What the fleet's targets are running that somebody already knows how to attack, and whether the path that fixes them… | 14 |
+| `server-inventory` | Declares what the fleet is supposed to contain — targets, routes, deployments, data — and keeps that declaration… | 27 |
+| `stacks` | A personal-stacks host runs small self-hosted services as compose stacks. | 8 |
 | `static-deployment` | A deployment whose shape is `static` is installed from a built artifact into the document root its own route declares,… | 3 |
 | `task-reporting` | An operator-launched fleet action leaves a durable, queryable record: what ran, against which targets, what each… | 9 |
 | `test-bed` | A disposable Debian 13 guest exists so a deploy file's first mutation can be applied to a target that serves nothing,… | 7 |
-| `upgrade-policy` | What every target is allowed to change about itself without an operator: which package origin may upgrade unattended,… | 6 |
+| `upgrade-policy` | What every target is allowed to change about itself without an operator: which package origin may upgrade unattended,… | 8 |
 
 ## In flight
 
-- `public-replica` — proposal done · specs done · design done · tasks done. Next: All planning artifacts are complete. Run openspec instructions apply --change "public-replica" --json to inspect implementation progress.
+- `app-layer-scan` — proposal done · specs done · design done · tasks done. Next: All planning artifacts are complete. Run openspec instructions apply --change "app-layer-scan" --json to inspect implementation progress.
+- `dev-subdomain-delegation` — proposal done · specs done · design done · tasks done. Next: All planning artifacts are complete. Run openspec instructions apply --change "dev-subdomain-delegation" --json to inspect implementation progress.
+- `housekeeping` — proposal done · specs done · design done · tasks done. Next: All planning artifacts are complete. Run openspec instructions apply --change "housekeeping" --json to inspect implementation progress.
+- `reboot-cadence` — proposal done · specs done · design done · tasks done. Next: All planning artifacts are complete. Run openspec instructions apply --change "reboot-cadence" --json to inspect implementation progress.
 
-## Shipped — 39 archives, newest first
+## Shipped — 58 archives, newest first
 
 | Date | Change | Tasks | Why |
 | --- | --- | --- | --- |
+| 2026-12-08 | `librechat-shelf-stack` | 17/17 | AnythingLLM's interface and its workspace/document-set management are the complaint that started this lane; the Onyx… |
+| 2026-12-08 | `image-layer-watch` | 9/9 | The security watch says `images: not watched` in every status it writes: host packages and advisory feeds are covered,… |
+| 2026-12-08 | `filebrowser-quantum` | 20/20 | The two-halves design (D56) made the owner's own flow worse, and the first real use proved it: 31 GB uploaded through… |
+| 2026-12-07 | `stack-update-watch` | 11/11 | The owner's instruction, 2026-12-07: *"an update policy for stacks should be handled properly"*. |
+| 2026-12-07 | `security-digest-headline` | 11/11 | A push endpoint carries two different meanings and the alarm renders only one of them. |
+| 2026-12-07 | `retire-oldzen` | 9/9 | `oldzen` (`sheshbabu/zen`) was the first stack on `home.example` and the target's real-world test bed. |
+| 2026-12-07 | `grimoire-access` | 19/19 | The bookmarks library has run on `home.example` as an undeclared trial since 2026-12-06. |
+| 2026-12-07 | `books-corpus-capture` | 8/8 | The shelf corpus — 61 PDF and EPUB originals, 1.2 GB — lives on `home.example`, and the Mac is its only other copy. |
+| 2026-12-04 | `kaneo-board` | 28/29 | The owner asked for a task board on a public URL, doubling as an issues board for partners and customers, with the… |
+| 2026-12-04 | `fleet-view-merge` | 18/18 | The console (`/`, D31) and the dashboard (`/dashboard/`, D45) are two apps over one spec. |
+| 2026-12-04 | `file-drop` | 18/18 | A friend with the link must be able to download from `files.example.net` without a password, and must be able to send… |
+| 2026-12-04 | `dashboard-annotation-pass` | 30/30 | The dashboard's screens are built and archived, and the one task left open from that change is its **visual pass** —… |
+| 2026-12-04 | `container-deployments` | 25/25 | The fleet can declare an app behind a route, and it can run compose stacks, and the two do not meet. |
+| 2026-12-04 | `console-inventory` | 14/14 | The console renders the fleet as machines. |
+| 2026-12-04 | `console-home` | 21/21 | The console opens on the subject ledger, so "is the fleet fine?" is answered by a band above thirteen rows, and the… |
+| 2026-12-01 | `widen-unattended-origins` | 13/13 | The owner's decision of 2026-12-01, given in the answer to the security watch's weekly page: **widen… |
+| 2026-12-01 | `security-watch-kernel-signal` | 9/9 | Two defects the vault.example page exposed on 2026-12-01, both about what `actionable` means. |
+| 2026-12-01 | `public-replica` | 14/14 | The repository is 596 files and 209 commits of applied method — a declared surface, a drift auditor that reports and… |
+| 2026-12-01 | `email-render` | 21/21 | The fleet's alarm path is three plain-text emails posted to `mail-provider.app`: a prober alert per endpoint that echoes… |
 | 2026-11-28 | `project-agent-skills` | 11/11 | Every agent that works in this repository starts cold, and the rules it needs are spread across `AGENTS.md`,… |
 | 2026-11-28 | `books-set-extraction` | 27/28 | The corpus tooling lives here because the first stack that used it lived here. |
 | 2026-11-28 | `books-rag` | 19/19 | The owner's library is 69 books across nine folders, and finding an answer means remembering which book said it. |
@@ -82,5 +105,5 @@ Generated 2026-12-01 12:07; regenerate with `uv run python status.py`.
 
 ## Health
 
-- `openspec validate --all --strict`: 20 of 20 specs valid.
+- `openspec validate --all --strict`: 21 of 21 specs valid.
 - The gate is in `AGENTS.md` — ruff, the suite, `surface.py --validate`, `openspec validate`; this report runs none of it.

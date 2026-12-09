@@ -18,7 +18,8 @@ writes.
 What it leaves alone: `/etc/apt/apt.conf.d/20auto-upgrades`,
 `50unattended-upgrades` and `99cloud-a`, every other packaged file, the reboot
 (that is `deploy/reboot.py`) and package removal (nothing here runs
-`autoremove`). The policy upgrades from the security origin only.
+`autoremove`). The policy upgrades from the release archive and the security
+suite, and from nothing else.
 """
 
 import io

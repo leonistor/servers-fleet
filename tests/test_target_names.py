@@ -36,6 +36,12 @@ EXEMPT_FILES = {
     # names it translates, and `publish.py` is the one place in the repository where
     # a real hostname belongs as a value — every other module asks the declaration.
     "publish.py",
+    # A design proposal's fixture generator and its checker: they render a mock and
+    # assert against it, so they spell the names it draws — including the ones it
+    # deliberately makes misbehave. Nothing here runs against the fleet, and the mock
+    # goes when the proposal does. Both are under `docs/design/merge/`.
+    "docs/design/merge/check.py",
+    "docs/design/merge/make-data.py",
 }
 EXEMPT_DIRS = ("declarations", "tests")
 

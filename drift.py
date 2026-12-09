@@ -66,6 +66,8 @@ DEFAULT_MAX_MIRROR_AGE_HOURS = 36
 DEFAULT_MAX_SECOND_COPY_AGE_HOURS = 192
 # The security watch runs weekly; eight days is a missed cycle plus a day.
 DEFAULT_MAX_SECURITY_AGE_DAYS = 8
+# The image watch runs weekly on its own day; the same missed-cycle-plus-a-day.
+DEFAULT_MAX_IMAGEWATCH_AGE_DAYS = 8
 
 
 # What corrects a finding, by category. A reader who has the diagnosis should not have
@@ -578,6 +580,59 @@ def security_findings(snapshot: dict, target: str, now: datetime,
             _finding("security", target,
                      f"the last security success is {age.days} days old (limit {max_age_days})",
                      subject="security-success")
+        )
+    return findings
+
+
+def imagewatch_findings(snapshot: dict, target: str, now: datetime,
+                        max_age_days: int = DEFAULT_MAX_IMAGEWATCH_AGE_DAYS) -> list[dict]:
+    """A scan that ran and failed, or has not succeeded within its cycle.
+
+    The same rule as the security record: absence is the heartbeat's job, and what
+    drift owns is a record that exists and is bad. The category is the security
+    watch's, because this is its image half; the subjects name the imagewatch so a
+    failing scan reads apart from a failing package watch.
+    """
+    record = snapshot.get("imagewatch") or {}
+    if not record.get("present"):
+        return []
+    findings: list[dict] = []
+    if record.get("result") == "failed":
+        error = record.get("error") or "no error recorded"
+        findings.append(_finding(
+            "security", target, f"the last imagewatch run failed: {error}",
+            subject="imagewatch-run",
+        ))
+    scheduled = record.get("scheduled") or {}
+    if scheduled.get("last_result") == "failed":
+        findings.append(_finding(
+            "security", target, "the scheduled imagewatch run failed",
+            subject="imagewatch-scheduled",
+        ))
+
+    last_success = record.get("last_success")
+    if not last_success:
+        findings.append(_finding(
+            "security", target, "the imagewatch records no success",
+            subject="imagewatch-success",
+        ))
+        return findings
+    try:
+        when = datetime.fromisoformat(str(last_success).replace("Z", "+00:00"))
+    except ValueError:
+        findings.append(_finding(
+            "security", target, f"unreadable imagewatch last_success {last_success!r}",
+            subject="imagewatch-success",
+        ))
+        return findings
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    age = now - when
+    if age > timedelta(days=max_age_days):
+        findings.append(
+            _finding("security", target,
+                     f"the last imagewatch success is {age.days} days old (limit {max_age_days})",
+                     subject="imagewatch-success")
         )
     return findings
 
@@ -1235,6 +1290,7 @@ def compare(snapshot: dict, routes=None, deployments=None, data=None,
     findings.extend(unit_findings(snapshot, target, deployments))
     findings.extend(env_file_findings(snapshot, target, deployments=deployments))
     findings.extend(security_findings(snapshot, target, collected))
+    findings.extend(imagewatch_findings(snapshot, target, collected))
     findings.extend(mirror_findings(snapshot, target, collected))
     return findings
 

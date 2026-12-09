@@ -18,6 +18,7 @@ PROCESS = """
 [project]
 slug = "proposal-site"
 name = "La Ade site"
+description = "a client proposal site, served from its release tree"
 
 [build]
 command = "bun run ci"
@@ -40,6 +41,7 @@ STATIC = """
 [project]
 slug = "sweet-shop"
 name = "Sweet Shop"
+description = "a small shop's public catalogue"
 
 [build]
 command = "bun run ci"
@@ -95,6 +97,15 @@ class Process(unittest.TestCase):
             ["/srv/proposal-site/releases", "/srv/proposal-site/uploads"],
         )
 
+    def test_the_description_is_the_purpose_and_appears_once(self):
+        text = self.render()
+        self.assertEqual(
+            declared(text)["DEPLOYMENTS"]["proposal-site"]["purpose"],
+            "a client proposal site, served from its release tree",
+        )
+        self.assertNotIn("note", declared(text)["DEPLOYMENTS"]["proposal-site"])
+        self.assertEqual(text.count("a client proposal site, served from its release tree"), 1)
+
     def test_the_project_facts_carry_what_the_deploy_needs(self):
         facts = declared(self.render())["PROJECTS"]["proposal-site"]
         self.assertEqual(facts["shape"], "process")
@@ -122,6 +133,8 @@ class Static(unittest.TestCase):
                          {"kind": "file", "value": "/var/web/sweet-shop"})
         self.assertNotIn("unit", maps["DEPLOYMENTS"]["sweet-shop"])
         self.assertEqual(maps["DEPLOYMENTS"]["sweet-shop"]["supervision"], "n/a")
+        self.assertEqual(maps["DEPLOYMENTS"]["sweet-shop"]["purpose"],
+                         "a small shop's public catalogue")
         self.assertEqual(maps["DATA"]["sweet-shop"]["paths"], [])
         self.assertNotIn("BACKUP", maps)
         self.assertNotIn("port", maps["PROJECTS"]["sweet-shop"])

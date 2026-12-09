@@ -144,9 +144,15 @@ def render(target: str, routes=None, targets=None) -> str:
                 lines.extend(_handle_lines(handle, targets))
             # The whole-host upstream is the fallback: `/` still serves the site.
             lines.append("\thandle {")
-            lines.extend("\t\t" + line for line in _upstream_lines(group["upstream"]))
+            lines.extend(
+                "\t\t" + line
+                for line in _upstream_lines(group["upstream"])
+            )
             lines.append("\t}")
         else:
-            lines.extend("\t" + line for line in _upstream_lines(group["upstream"]))
+            lines.extend(
+                "\t" + line
+                for line in _upstream_lines(group["upstream"])
+            )
         lines.extend(["}", ""])
     return "\n".join(lines)

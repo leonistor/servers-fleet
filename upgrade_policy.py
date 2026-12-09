@@ -11,7 +11,7 @@ Why drop-ins and not the packaged files: `20auto-upgrades` and
 `50unattended-upgrades` are the image's, `99cloud-a` is the provider's, and the
 spec forbids editing any of them. `52fleet-unattended-upgrades` sorts after both
 packaged files, so its scalars are the effective ones for the keys it names;
-`#clear` removes an inherited origin list before the security-only list is
+`#clear` removes an inherited origin list before the declared list is
 written, so a package's default cannot widen what upgrades itself without
 showing up as a diff here. `99cloud-a` still sorts after this file — it sets only
 `Acquire::` keys, and this module manages none, so neither file overrides the
@@ -64,17 +64,24 @@ ALLOWED_ORIGINS_KEY = "Unattended-Upgrade::Allowed-Origins"
 ORIGINS_KEY = "Unattended-Upgrade::Origins-Pattern"
 BLACKLIST_KEY = "Unattended-Upgrade::Package-Blacklist"
 
-# The security origin only. `${distro_codename}` is left for unattended-upgrades
-# to expand at run time, which is why the dump still carries it literally.
-ORIGINS = ("origin=Debian,codename=${distro_codename}-security,label=Debian-Security",)
+# The two declared origins: the release archive and the security suite. The first
+# is the packaged file's own default, typed out rather than inherited — since
+# 2026-12-01 security fixes also arrive in the release archive as point releases
+# (glibc, grub, sudo), and a security-only list leaves them unappliable forever.
+# `${distro_codename}` is left for unattended-upgrades to expand at run time, which
+# is why the dump still carries it literally.
+ORIGINS = (
+    "origin=Debian,codename=${distro_codename},label=Debian",
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security",
+)
 
 # Cleared before the blocks below are declared: an inherited list would otherwise
 # add an origin (or an exemption) that nobody reviewed.
 CLEARED = (ALLOWED_ORIGINS_KEY, ORIGINS_KEY, BLACKLIST_KEY)
 
 #: The two cleared lists whose declared state is empty. A value on
-#: `Allowed-Origins` is an origin set wider than the security one; a value on
-#: `Package-Blacklist` is a package held back from security updates. Both are
+#: `Allowed-Origins` is an origin set wider than the declared one; a value on
+#: `Package-Blacklist` is a package held back from automatic updates. Both are
 #: compared, not merely cleared.
 EMPTY_KEYS = (ALLOWED_ORIGINS_KEY, BLACKLIST_KEY)
 
@@ -278,7 +285,8 @@ def plan_summary(target: str) -> str:
             f"  installs       {', '.join(PACKAGES)} (reconciled; present is no change)",
             "  writes         " + WRITTEN_PATHS[0],
             "                 " + WRITTEN_PATHS[1],
-            "  policy         security origin only; no automatic reboot; no kernel or dependency removal",
+            "  policy         release archive + security suite; no automatic reboot; no kernel or "
+            "dependency removal",
             "  needrestart    $nrconf{restart} = 'a' — a patched library restarts its service",
             "  checks         apt-config dump, read-only: the managed keys as sorted sets, plus "
             "APT::Periodic::Enable, the binary and both daily timers",

@@ -52,7 +52,7 @@ from typing import Callable
 
 import uvicorn
 from fastapi import FastAPI, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 import console_data
 import console_events
@@ -64,11 +64,6 @@ import tasks
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
 SNAPSHOT_DIR = REPO_ROOT / "snapshots"
 DEFAULT_UI_DIR = REPO_ROOT / "ui" / "dist"
-#: The dashboard's build (design D-2). It is optional: the console is complete without
-#: it, so a missing build is a mount that is absent rather than an error — unlike the
-#: console's own interface, which is what the service exists to serve.
-DEFAULT_DASHBOARD_DIR = REPO_ROOT / "dashboard" / "dist"
-
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8770
 
@@ -149,9 +144,6 @@ class Sources:
     declaration_commit: Callable[[], str | None]
     ui_dir: pathlib.Path
     now: Callable[[], datetime]
-    #: The dashboard's build, served under `/dashboard/` beside the console's own
-    #: interface. Optional: a missing build mounts nothing.
-    dashboard_dir: pathlib.Path = DEFAULT_DASHBOARD_DIR
     #: The stacks' own declarations (`stacks/<slug>/compose.yaml`, D40). They are
     #: read from the repository rather than observed, so they belong beside the
     #: declaration and not in a snapshot; a caller that does not care passes none.
@@ -345,11 +337,6 @@ def meta_payload(sources: Sources) -> dict:
         "ui": {
             "built": (sources.ui_dir / "index.html").is_file(),
             "dir": str(sources.ui_dir),
-        },
-        "dashboard": {
-            "built": (sources.dashboard_dir / "index.html").is_file(),
-            "dir": str(sources.dashboard_dir),
-            "mount": "/dashboard/",
         },
     }
 
@@ -599,21 +586,13 @@ def create_app(sources: Sources, *, api_only: bool = False,
             )
 
     if not api_only:
-        # The dashboard mounts first: FastAPI answers in registration order, and the
-        # console's own catch-all below would otherwise swallow `/dashboard/…`. It is
-        # mounted only when it was built — the console is complete without it — and it
-        # is served from the same origin as the API it reads, so no address is declared.
-        if (sources.dashboard_dir / "index.html").is_file():
-            built_dashboard = sources.dashboard_dir.resolve()
-
-            @app.get("/dashboard", include_in_schema=False)
-            @app.get("/dashboard/{path:path}", include_in_schema=False)
-            def dashboard_interface(path: str = "") -> Response:
-                candidate = (built_dashboard / path).resolve()
-                if path and candidate.is_file() and candidate.is_relative_to(built_dashboard):
-                    return FileResponse(candidate)
-                # A client route: the dashboard decides what it means, so the shell answers.
-                return FileResponse(sources.dashboard_dir / "index.html")
+        # One app (D53): the dashboard was a second bundle at this prefix and its views
+        # now live in the interface below. The old address redirects rather than 404s,
+        # because a bookmark that breaks reads as a tool that broke.
+        @app.get("/dashboard", include_in_schema=False)
+        @app.get("/dashboard/{path:path}", include_in_schema=False)
+        def dashboard_retired(path: str = "") -> Response:
+            return RedirectResponse(url="/", status_code=307)
 
         built = sources.ui_dir.resolve()
 

@@ -745,6 +745,14 @@ def _event_view(event: dict) -> dict:
     `computed` column (the design's schema), a mirrored event names where it came
     from, and a computed event carries the console's clock and names nothing — so the
     flag is `source is None`. `resolution` is carried only when a finding had one.
+
+    `run` is the run a task event belongs to, and it exists because `subject` alone
+    cannot say: a mirrored task event stores its task id there, while a computed
+    transition stores the finding's subject — a unit, a host, a path, a deployment or
+    a record. One field, two meanings, so a reader that groups rows by `subject`
+    folds a unit's transition into a task's run. `run` carries the identity the
+    `fleet-console` spec already requires a mirrored task event to keep, and it is
+    absent on every row that is not part of a run.
     """
     view = {
         "kind": event.get("kind"),
@@ -753,6 +761,8 @@ def _event_view(event: dict) -> dict:
         "subject": event.get("subject"),
         "detail": event.get("detail"),
     }
+    if event.get("source") == "tasks" and event.get("subject"):
+        view["run"] = event["subject"]
     if event.get("resolution"):
         view["resolution"] = event["resolution"]
     view["source"] = event.get("source")
@@ -1171,11 +1181,12 @@ def _stack_cost(container, image_bytes, bind_bytes) -> dict:
 
 def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=None,
              snapshots=None, findings=None, statuses=None, stacks=None,
-             fleet_captures=None, lan_services=None, now=None) -> list[dict]:
+             fleet_captures=None, lan_services=None, instruments=None,
+             now=None) -> list[dict]:
     """Every subject the fleet declares, with the observation beside the declaration.
 
-    A subject is a target, a stack, an app or an instrument (D46–D49). The list is
-    built from the **declaration**, never from the observation: a declared stack
+    A subject is a target, a stack, an app or an instrument (D46–D49, D52). The list
+    is built from the **declaration**, never from the observation: a declared stack
     whose container is stopped, or a target nobody has observed, is a row with a
     state of its own, because a view that dropped it would repeat the failure it
     exists to fix.
@@ -1184,6 +1195,11 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
     `unknown` rather than `differs`, a stack whose image could not be read reports
     its cost as incomplete rather than as a smaller number, and a target whose
     docker refused the probe says so instead of showing an empty container list.
+
+    An instrument is the one row with no health word at all: nothing in the fleet
+    observes it, so it carries `health: None` the way an endpoint node does, and it
+    sorts after every measured subject. A health word it cannot earn would be the
+    same lie in the other direction.
 
     Ordered by the fleet's own health rank — disagreements first — so a consumer
     that renders the list in order inherits the ordering instead of inventing one.
@@ -1194,6 +1210,7 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
     backup = surface.BACKUP if backup is None else backup
     fleet_captures = surface.FLEET_CAPTURES if fleet_captures is None else fleet_captures
     lan_services = surface.LAN_SERVICES if lan_services is None else lan_services
+    instruments = surface.INSTRUMENTS if instruments is None else instruments
     stacks = {} if stacks is None else stacks
     snapshots = snapshots or {}
     findings = findings or {}
@@ -1213,6 +1230,12 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
         rows.append({
             "kind": TARGET_KIND,
             "name": node["target"],
+            # A subject's own facts, uniform across kinds so a view can render any
+            # row without asking what kind it is holding. Only an instrument fills
+            # them in (D52).
+            "runs_on": None,
+            "purpose": None,
+            "source": None,
             "target": node["target"],
             "health": node["health"],
             "reasons": node["reasons"],
@@ -1226,8 +1249,11 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
         })
 
     # --- stacks ------------------------------------------------------------
-    # One row per `stacks/<slug>/compose.yaml`, joined to the observation of the
-    # one target that hosts them (surface.stacks_target()).
+    # One row per `stacks/<slug>/compose.yaml` that has not graduated, joined to the
+    # observation of the target that hosts it (the default stacks host, unless a
+    # deployment names it — and then the app row is its one row).
+    owned = {deployment.get("stack"): name for name, deployment in deployments.items()
+             if deployment.get("stack")}
     if host:
         snapshot = snapshots.get(host)
         observed = {c.get("name"): c for c in (snapshot or {}).get("docker") or []}
@@ -1257,6 +1283,9 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
                 }.get(docker_read, "the container list could not be read")
 
         for slug in sorted(stacks):
+            if slug in owned:
+                # A graduated stack is one subject, and its app row is that row.
+                continue
             entry = stacks[slug]
             container = observed.get(entry.get("container") or slug)
             # A read that succeeded and did not list the container is a fact —
@@ -1270,6 +1299,12 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
                       "absent" if absent else (container or {}).get("state")),
             ]
             for port in entry.get("ports") or []:
+                if port in (entry.get("loopback_ports") or []):
+                    # A loopback publish is the target's own operator tool, not a
+                    # LAN service: no permit admits it, and drift already excludes
+                    # loopback listeners. Asking for a permit here invents a
+                    # disagreement between two sides that answer different questions.
+                    continue
                 permit = permits.get(port)
                 admitted = permit is not None
                 # The listener is the target's own answer (`ss`), so it survives a
@@ -1308,6 +1343,9 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
             rows.append({
                 "kind": STACK_KIND,
                 "name": slug,
+                "runs_on": None,
+                "purpose": entry.get("purpose"),
+                "source": None,
                 "target": host,
                 "health": judgement["state"],
                 "reasons": judgement["reasons"],
@@ -1363,6 +1401,49 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
                 source="observe.py",
                 matches=observed_unit == "active",
             ))
+        # A compose-supervised app is one stack: its liveness is the stack's
+        # container, which the observation records by name.
+        stack_slug = entry.get("stack")
+        container = None
+        image_bytes = bind_bytes = None
+        stack_silence = stack_contradicted = None
+        if stack_slug:
+            stack_entry = stacks.get(stack_slug) or {}
+            container_name = stack_entry.get("container") or stack_slug
+            docker = {c.get("name"): c for c in (snapshot or {}).get("docker") or []}
+            docker_read = (snapshot or {}).get("docker_read")
+            container = docker.get(container_name)
+            comparisons.append(_pair(
+                f"container {container_name}",
+                "running",
+                (container or {}).get("state") or ("absent" if docker_read == "read" else None),
+                source="observe.py",
+                matches=(container or {}).get("state") == "running",
+            ))
+            # A container app whose container list was never read has said nothing,
+            # which is not the same as "nothing is wrong" — the stack row makes the
+            # same distinction, for the same reason.
+            if docker_read == "absent":
+                stack_contradicted = (f"{target} runs no docker, and {name} is declared as a "
+                                      "container app on it")
+            elif docker_read != "read":
+                stack_silence = {
+                    None: ("this snapshot predates the container read: run observe.py to "
+                           "record what this target is running"),
+                    "denied": "the container list could not be read, so this app has said "
+                              "nothing about its container",
+                    "unknown": "the container list could not be read: docker gave no answer "
+                               "either way",
+                }.get(docker_read, "the container list could not be read")
+            images = {item.get("reference"): item.get("size")
+                      for item in (snapshot or {}).get("docker_images") or []}
+            wanted = [service.get("image") for service in stack_entry.get("services") or []]
+            if not wanted and stack_entry.get("image"):
+                wanted = [stack_entry["image"]]
+            sizes = [images.get(image) for image in wanted if image]
+            image_bytes = (sum(sizes) if sizes and all(isinstance(size, int) for size in sizes)
+                           else None)
+            bind_bytes = ((snapshot or {}).get("stack_dirs") or {}).get(stack_slug)
         for route in sorted((route for route in routes if route.get("deployment") == name),
                             key=lambda route: route["host"]):
             served_here = route["host"] in served
@@ -1378,19 +1459,27 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
                                              scope_read=bool(scope.get("read"))))
 
         judgement = _judge(comparisons, unobserved=(
-            None if snapshot else f"no observation of {target} yet — run observe.py"))
+            stack_silence or (None if snapshot else
+                              f"no observation of {target} yet — run observe.py")),
+            contradicted=stack_contradicted)
         rows.append({
             "kind": APP_KIND,
             "name": name,
+            "runs_on": None,
+            "purpose": entry.get("purpose"),
+            "source": None,
             "target": target,
             "health": judgement["state"],
             "reasons": judgement["reasons"],
             "comparisons": comparisons,
-            "lifecycle": {"declared": "installed", "dormant": False,
-                          "observed": units.get(entry.get("unit")),
+            "lifecycle": {"declared": "installed",
+                          "dormant": (bool((stacks.get(stack_slug) or {}).get("dormant"))
+                                      if stack_slug else False),
+                          "observed": ((container or {}).get("state") if stack_slug
+                                       else units.get(entry.get("unit"))),
                           "source": f"surface.DEPLOYMENTS[{name!r}]"},
-            "cost": None,
-            "memory_bytes": None,
+            "cost": (_stack_cost(container, image_bytes, bind_bytes) if stack_slug else None),
+            "memory_bytes": ((container or {}).get("memory") if stack_slug else None),
             "capture": {
                 "declared": len(_deployment_captures(name, backup, deployments)),
                 "rendered": None if not scope.get("read") else all(
@@ -1407,7 +1496,46 @@ def subjects(*, targets=None, routes=None, deployments=None, data=None, backup=N
                 "age": _age((snapshot or {}).get("collected_at"), now),
             },
             "runbook": f"docs/runbooks/{name}.md",
+            "stack": stack_slug,
         })
 
-    rows.sort(key=lambda row: (-SEVERITY[row["health"]], row["kind"], row["name"]))
+    # --- instruments -------------------------------------------------------
+    # The one kind nothing observes: a workstation utility has no snapshot, no
+    # unit and no capture, so its row carries the declaration and no judgement
+    # (D52). `target` is the declared host when an instrument lives on one, and
+    # `None` on the workstation — a row with no node to select.
+    for name in sorted(instruments):
+        instrument = instruments[name]
+        runs_on = instrument.get("runs_on")
+        rows.append({
+            "kind": INSTRUMENT_KIND,
+            "name": name,
+            "target": None if runs_on == surface.WORKSTATION else runs_on,
+            "health": None,
+            "reasons": [{
+                "state": None,
+                "category": "unobservable",
+                "detail": ("nothing observes an instrument: it has no snapshot, unit "
+                           "or capture, and this repository does not run it (D52)"),
+            }],
+            "comparisons": [],
+            "lifecycle": None,
+            "cost": None,
+            "memory_bytes": None,
+            "capture": None,
+            "observation": {"collected_at": None, "age_seconds": None, "age": None},
+            "runbook": None,
+            "runs_on": runs_on,
+            "purpose": instrument.get("purpose"),
+            "source": instrument.get("source"),
+        })
+
+    # A subject with no health word sorts after every measured one: an absence
+    # must never outrank a disagreement, and the tie-break stays stable.
+    rows.sort(key=lambda row: (
+        row["health"] is None,
+        0 if row["health"] is None else -SEVERITY[row["health"]],
+        row["kind"],
+        row["name"],
+    ))
     return rows

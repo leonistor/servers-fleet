@@ -201,6 +201,21 @@ class RouteValidation(unittest.TestCase):
                    ]}]
         inv.validate_routes(routes)
 
+    def test_accepts_a_route_with_a_probe_path(self):
+        routes = [{"host": "example.test", "target": "dev.example.com",
+                   "upstream": {"kind": "port", "value": 3210},
+                   "probe_path": "/health"}]
+        inv.validate_routes(routes)
+
+    def test_rejects_a_malformed_probe_path(self):
+        for probe_path in ("health", "/health?x=1", "/health#frag", "/he alth", 42):
+            with self.assertRaisesRegex(inv.InventoryError, "probe_path", msg=probe_path):
+                inv.validate_routes([{
+                    "host": "example.test", "target": "dev.example.com",
+                    "upstream": {"kind": "port", "value": 3210},
+                    "probe_path": probe_path,
+                }])
+
     def test_rejects_an_allowlisted_file_path_handle(self):
         routes = [{"host": "example.test", "target": "dev.example.com",
                    "upstream": {"kind": "file", "value": "/var/web/site"},
@@ -274,9 +289,12 @@ class ProbeExpectation(unittest.TestCase):
                    "expect_status": "< 500"}]
         inv.validate_routes(routes, {"t": {"risk": "internal"}})
 
-    def test_the_file_dump_declares_it(self):
+    def test_the_files_route_keeps_the_default_expectation(self):
+        # `/` answers the app's login page with 200; a 404 is a missing app and the
+        # probe's default `== 200` is the assertion worth paging on.
         files = [r for r in inv.ROUTES if r["host"] == "files.example.net"][0]
-        self.assertEqual(files["expect_status"], "< 500")
+        self.assertNotIn("expect_status", files)
+        self.assertEqual(files["upstream"], {"kind": "port", "value": 8090})
 
     def test_a_malformed_expectation_is_refused(self):
         for bad in ("200", "== two hundred", "~ 200", "== 99", "== 600"):
@@ -315,6 +333,63 @@ class SupervisionValidation(unittest.TestCase):
                                "exposure": "internal", "supervision": "n/a"}}
         with self.assertRaises(inv.InventoryError):
             inv.validate_supervision(deployments)
+
+    def test_accepts_a_compose_deployment_naming_its_stack(self):
+        deployments = {"board": {"target": "apps.example.com", "shape": "container",
+                                 "exposure": "public", "supervision": "compose",
+                                 "stack": "board"}}
+        inv.validate_supervision(deployments)
+
+    def test_rejects_compose_supervision_with_no_stack(self):
+        deployments = {"board": {"target": "apps.example.com", "shape": "container",
+                                 "exposure": "public", "supervision": "compose"}}
+        with self.assertRaises(inv.InventoryError):
+            inv.validate_supervision(deployments)
+
+    def test_rejects_a_stack_on_a_deployment_that_is_not_compose(self):
+        deployments = {"board": {"target": "apps.example.com", "shape": "container",
+                                 "exposure": "public", "supervision": "none",
+                                 "stack": "board"}}
+        with self.assertRaises(inv.InventoryError):
+            inv.validate_supervision(deployments)
+
+    def test_rejects_a_stack_on_a_shape_that_is_not_a_container(self):
+        deployments = {"board": {"target": "apps.example.com", "shape": "process",
+                                 "exposure": "public", "supervision": "compose",
+                                 "stack": "board"}}
+        with self.assertRaises(inv.InventoryError):
+            inv.validate_supervision(deployments)
+
+    def test_rejects_two_deployments_naming_one_stack(self):
+        deployments = {
+            "board": {"target": "apps.example.com", "shape": "container",
+                      "exposure": "public", "supervision": "compose", "stack": "board"},
+            "board-copy": {"target": "apps.example.com", "shape": "container",
+                           "exposure": "internal", "supervision": "compose", "stack": "board"},
+        }
+        with self.assertRaises(inv.InventoryError):
+            inv.validate_supervision(deployments)
+
+
+class StackTarget(unittest.TestCase):
+    """Where a stack runs, asked of the one accessor the deploy and the console read."""
+
+    def test_a_stack_no_deployment_names_runs_on_the_default_host(self):
+        self.assertEqual(inv.stack_target("anything"), "home.example")
+
+    def test_a_graduated_stack_runs_on_its_deployment_target(self):
+        deployments = {"board": {"target": "apps.example.com", "stack": "board"}}
+        self.assertEqual(inv.stack_target("board", deployments=deployments),
+                         "apps.example.com")
+
+    def test_a_fleet_with_no_default_host_still_resolves_a_graduated_stack(self):
+        targets = {"apps.example.com": {"risk": "internal"}}
+        deployments = {"board": {"target": "apps.example.com", "stack": "board"}}
+        self.assertEqual(
+            inv.stack_target("board", deployments=deployments, targets=targets),
+            "apps.example.com",
+        )
+        self.assertIsNone(inv.stack_target("other", deployments=deployments, targets=targets))
 
 
 class DataValidation(unittest.TestCase):

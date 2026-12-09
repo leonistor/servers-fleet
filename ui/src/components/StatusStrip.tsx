@@ -4,9 +4,12 @@ import type { Source } from '../data';
 
 const PUSH_ORDER = ['backup', 'host', 'security'];
 
-function routeTone(r: RouteStatus): 'ok' | 'bad' | 'stale' {
+function routeTone(r: RouteStatus): 'ok' | 'bad' | 'stale' | 'unknown' {
   if (r.state === 'ok' && r.success !== false) return 'ok';
   if (r.state === 'stale') return 'stale';
+  // `absent` is the prober's "never seen this hostname" state, not a failure: it
+  // reads as the console's "no probe", muted, and the healthy count excludes it.
+  if (r.state === 'absent') return 'unknown';
   return 'bad';
 }
 
@@ -36,7 +39,19 @@ function DeclaredRoute({ host, probe, unreadable }: { host: string; probe: Route
 
 function RouteProbe({ r, unreadable }: { r: RouteStatus; unreadable: boolean }) {
   const tone = unreadable ? 'unknown' : routeTone(r);
-  const word = unreadable ? 'unknown' : tone === 'ok' ? 'ok' : r.state || 'failed';
+  // A probe whose state says ok but whose own success flag says otherwise is not ok:
+  // the flag is the answer, and the word must not fall back to the state.
+  const word = unreadable
+    ? 'unknown'
+    : tone === 'ok'
+      ? 'ok'
+      : tone === 'stale'
+        ? 'stale'
+        : tone === 'unknown'
+          ? 'no probe'
+          : r.state === 'ok'
+            ? 'failed'
+            : (r.state || 'failed');
   return (
     <div className="probe" title={r.last_result ?? undefined}>
       <span className="n">{r.name}</span>

@@ -1,0 +1,51 @@
+# books-rag — a LightRAG server, one workspace per book shelf
+#
+# Pinned to a release tag: `latest` is rebuilt from master, and this target has no
+# operator watching upgrades. LightRAG's own compose uses `latest`; ours does not.
+#
+# Workspaces are what make the shelves independent: the file-backed stores put
+# each workspace in its own subdirectory of `rag_storage`, and the client picks one
+# with the `LIGHTRAG-WORKSPACE` header (the WebUI has a selector). The chat-only
+# entry is /workspace; /webui is the admin surface with document management, the
+# retrieval panel and the graph explorer.
+#
+# `env_file` rather than a bind-mounted `.env`: the file holds the OpenRouter key
+# and is created on the target by the operator at mode 0600, declared in
+# `surface.HOST_ENV_FILES` by path and mode only. It is never in this repository.
+#
+# The healthcheck uses python, which the image ships, because the image has neither
+# curl nor wget.
+
+name: books-rag
+
+services:
+  lightrag:
+    image: ghcr.io/hkuds/lightrag:v1.5.6
+    container_name: books-rag
+    restart: unless-stopped
+    ports:
+      - "9621:9621"
+    env_file:
+      - ./env
+    environment:
+      # Compose sets the container paths; the mounted env file carries host
+      # paths so one file can serve a source run and this deployment.
+      WORKING_DIR: /app/data/rag_storage
+      INPUT_DIR: /app/data/inputs
+      PROMPT_DIR: /app/data/prompts
+      HOST: "0.0.0.0"
+      PORT: "9621"
+    volumes:
+      - ./data/rag_storage:/app/data/rag_storage
+      - ./data/inputs:/app/data/inputs
+      - ./data/prompts:/app/data/prompts
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9621/health', timeout=5)"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s

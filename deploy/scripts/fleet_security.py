@@ -53,6 +53,18 @@ TOKEN_KEY = "FLEET_PUSH_TOKEN"
 GHSA_URL = "https://api.github.com/repos/{repo}/security-advisories?state=published&per_page=100"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+# The packages a kernel's CVEs are attached to. debsecan never names
+# `linux-image-*`: it attributes the kernel's finding to the headers and kbuild
+# sources built from it, so a header set pinned to an older kernel repeats that
+# kernel's whole list. They are build inputs — nothing in them executes — and they
+# are excluded from `actionable` while staying in the record.
+KERNEL_BUILD_PREFIXES = ("linux-headers-", "linux-kbuild-")
+
+# The one package that carries the running kernel's own signal. It is deliberately
+# not a build prefix: an installed `linux-libc-dev` below a fixed version is the
+# fleet's "the kernel we run is behind a fix", and that pages.
+KERNEL_SIGNAL_PACKAGE = "linux-libc-dev"
+
 HTTP_TIMEOUT = 30
 # NVD allows 5 requests per 30 seconds without a key; one query per watched entry
 # must be spaced or the second one is answered 403.
@@ -288,6 +300,20 @@ def _absent(command: list[str]) -> bool:
         return True
 
 
+def is_kernel_build(finding: dict) -> bool:
+    """Whether a package finding names a kernel build input rather than running code."""
+    return str(finding.get("package") or "").startswith(KERNEL_BUILD_PREFIXES)
+
+
+def _installed(package: str) -> bool:
+    """Whether dpkg reports a package as installed; a missing database reads as no."""
+    try:
+        result = _run(["dpkg-query", "-W", "-f=${Status}", package])
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "install ok installed" in result.stdout
+
+
 def host_checks(scope: dict) -> dict:
     """Packages, pending security upgrades and the update path's health."""
     findings: list[dict] = []
@@ -314,6 +340,23 @@ def host_checks(scope: dict) -> dict:
                 raise SourceError(result.stderr.strip()[:300] or f"exit {result.returncode}")
             findings.extend(parse_debsecan(result.stdout))
             sources["debsecan"] = "ok"
+            # debsecan attributes a kernel's CVEs to its headers and to
+            # `linux-libc-dev`. A target without that package reports no kernel
+            # finding at all, which reads exactly like a kernel with nothing
+            # against it; say so instead.
+            if _installed(KERNEL_SIGNAL_PACKAGE):
+                sources["kernel"] = "ok"
+            else:
+                sources["kernel"] = "absent"
+                findings.append(
+                    {
+                        "kind": "source",
+                        "source": "kernel",
+                        "detail": f"{KERNEL_SIGNAL_PACKAGE} is not installed, so no kernel "
+                                  "vulnerability is attributed to this target and the "
+                                  "running kernel was not checked",
+                    }
+                )
         except (OSError, subprocess.SubprocessError, SourceError) as error:
             sources["debsecan"] = "failed"
             raise SourceError(f"debsecan: {error}") from None
@@ -527,6 +570,27 @@ def load_token(path: pathlib.Path = PUSH_ENV) -> str:
     return values[TOKEN_KEY]
 
 
+def failed_reason(message: str) -> str:
+    """The run's error as it travels, marked as a failure."""
+    return f"failed: {message}"
+
+
+def digest_reason(counts: dict) -> str:
+    """`""` for a clean week, else the marked digest the channel carries.
+
+    `report:` leads, because this is a target answering with work to do. The
+    prober reports one state for every `success=false`, and without the marker
+    the relay announces 51 findings as a target that stopped answering
+    (measured 2026-12-02).
+    """
+    if not counts.get("actionable"):
+        return ""
+    applied = counts["fixed"] - counts["build_inputs"]
+    return (f"report: {applied} fixed vulnerabilities not applied, "
+            f"{counts['applies']} advisories covering the declared version, "
+            f"{counts['version_mismatch']} version mismatches")
+
+
 def post_result(url: str, token: str, success: bool, reason: str) -> None:
     query = {"success": "true" if success else "false", "error": reason[:200]}
     separator = "&" if "?" in url else "?"
@@ -553,6 +617,16 @@ def summarise(findings: list[dict], host: dict) -> dict:
     needs_review = sum(1 for f in findings if f["kind"] == "advisory" and f.get("applies") is None)
     applies = sum(1 for f in findings if f["kind"] == "advisory" and f.get("applies") is True)
     mismatches = sum(1 for f in findings if f["kind"] == "version-mismatch")
+    # Kernel build inputs: reported, never actionable. debsecan attributes a kernel's
+    # CVEs to the header and kbuild packages that were built from it, so a header set
+    # pinned to an older kernel repeats that kernel's whole list as "fixed" — 10,992
+    # findings from six packages on vault.example, 2026-12-01 — for a kernel that is
+    # neither running nor the newest. No header executes; `linux-libc-dev` does not
+    # match these prefixes and stays the running kernel's signal.
+    build_inputs = sum(
+        1 for f in findings
+        if f["kind"] == "package" and f.get("fixed") and is_kernel_build(f)
+    )
     return {
         "fixed": fixed,
         "unfixed": unfixed,
@@ -561,11 +635,12 @@ def summarise(findings: list[dict], host: dict) -> dict:
         "needs_review": needs_review,
         "version_mismatch": mismatches,
         "pending_security": len(host["pending_security"]),
-        # What a person would act on today: a fix that is not applied, an
-        # advisory that covers the declared version, or a declaration that no
-        # longer matches the artefact. Unfixed and needs-review stay in the
+        "build_inputs": build_inputs,
+        # What a person would act on today: a fix that is not applied to something
+        # that runs, an advisory that covers the declared version, or a declaration
+        # that no longer matches the artefact. Unfixed and needs-review stay in the
         # status; they are not a page.
-        "actionable": fixed + applies + mismatches,
+        "actionable": fixed - build_inputs + applies + mismatches,
     }
 
 
@@ -627,7 +702,8 @@ def cmd_run(scope: dict, *, scheduled: bool, dry_run: bool) -> int:
         print(f"fleet-security: {message}", file=sys.stderr)
         if scope.get("security_url"):
             try:
-                post_result(scope["security_url"], load_token(), False, message)
+                post_result(scope["security_url"], load_token(), False,
+                            failed_reason(message))
             except (SourceError, SystemExit):
                 pass
         return 1
@@ -643,18 +719,15 @@ def cmd_run(scope: dict, *, scheduled: bool, dry_run: bool) -> int:
                 scope["security_url"],
                 token,
                 actionable == 0,
-                "" if actionable == 0 else (
-                    f"{counts['fixed']} fixed vulnerabilities not applied, "
-                    f"{counts['applies']} advisories covering the declared version, "
-                    f"{counts['version_mismatch']} version mismatches"
-                ),
+                digest_reason(counts),
             )
         except SourceError as error:
             write_status({"result": "failed", "error": f"heartbeat: {error}"})
             print(f"fleet-security: {error}", file=sys.stderr)
             return 1
     print(
-        f"fleet-security: {target} ok — fixed {counts['fixed']}, unfixed {counts['unfixed']}, "
+        f"fleet-security: {target} ok — fixed {counts['fixed']} "
+        f"({counts['build_inputs']} kernel build inputs), unfixed {counts['unfixed']}, "
         f"advisories {counts['advisories']} ({counts['applies']} apply), "
         f"needs review {counts['needs_review']}, "
         f"pending security {counts['pending_security']}"

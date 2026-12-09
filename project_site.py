@@ -29,8 +29,23 @@ import surface
 ARTIFACT_ENV = "FLEET_ARTIFACT"
 
 # Every onboarded deployment renders one shared unit template: the values are the
-# declaration's, and the template is the same file for all of them.
-UNIT_TEMPLATE = "templates/project-site.service.j2"
+# declaration's, and the template is the same file for all of them. The path is
+# relative to the repository root, which is where pyinfra runs: `files.template`
+# resolves `src` against the working directory, not the deploy file's directory.
+UNIT_TEMPLATE = "deploy/templates/project-site.service.j2"
+
+# Where the fleet's pinned runtimes live. Neither systemd's default PATH nor the one
+# `runuser` inherits from root carries /opt/node or /opt/bun, so a manifest command
+# that says bare `node` (or `bun install`) resolves only when this is the unit's PATH
+# and the environment of the deploy-time install. One copy of the path: both use it.
+RUNTIME_PATH = (
+    "/opt/node/bin:/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
+
+# The variables whose value the fleet knows rather than the target. A Node deployment
+# on a public name runs production, so its one flag is rendered as a value instead of
+# passed through as an empty string — an empty NODE_ENV is not "absent" to Node.
+LITERAL_ENV = {"NODE_ENV": "production"}
 
 
 class ProjectSiteError(Exception):
@@ -97,6 +112,39 @@ def install_command(slug: str) -> str | None:
     return _facts(slug).get("install")
 
 
+def runtime(slug: str) -> dict[str, str]:
+    """The runtime versions the manifest pins, as `{"node": "24.18.0", ...}`.
+
+    The fleet installs these under /opt with the first process deployment, not per
+    project, so a deployment checks the target against this pin instead of installing
+    a second copy of an interpreter it shares.
+    """
+    return dict(_facts(slug).get("runtime") or {})
+
+
+def runtime_check(slug: str) -> str:
+    """A shell script that fails unless /opt carries every version the manifest pins.
+
+    Run before the first operation that changes the target: a drifted interpreter is
+    the failure the unit's bare `node` cannot report, because the unit starts and then
+    exits instead of refusing.
+    """
+    pairs = " ".join(f"{name}:{version}" for name, version in runtime(slug).items())
+    return f"""
+set -eu
+for pair in {pairs}; do
+    name=${{pair%%:*}}
+    want=${{pair#*:}}
+    got=$(/opt/"$name"/bin/"$name" --version | sed 's/^v//')
+    if [ "$got" != "$want" ]; then
+        echo "{slug}: /opt/$name carries $got, the manifest pins $want" >&2
+        exit 1
+    fi
+done
+echo "{slug}: /opt carries the pinned runtimes ({pairs})"
+"""
+
+
 def root(slug: str) -> str:
     return f"/srv/{slug}"
 
@@ -107,6 +155,17 @@ def releases(slug: str) -> str:
 
 def current(slug: str) -> str:
     return root(slug) + "/current"
+
+
+def data_paths(slug: str) -> tuple[str, ...]:
+    """State paths this deployment writes, without its release tree.
+
+    `persists_state` puts the release root in `data_paths_all`; the unit must keep
+    that read-only, so only the paths declared beside it are writable.
+    """
+    facts = _facts(slug)
+    release = {root(slug), releases(slug)} if facts["shape"] == "process" else set()
+    return tuple(path for path in facts.get("data_paths", ()) if path not in release)
 
 
 def unit_template() -> str:
@@ -201,7 +260,15 @@ def unit_variables(slug: str) -> dict:
     lines = [f"Environment=HOST=127.0.0.1 PORT={port(slug)}"]
     extra = [name for name in facts["env"] if name not in {"HOST", "PORT"}]
     if extra:
-        lines.append("Environment=" + " ".join(f"{name}=${{{name}}}" for name in extra))
+        lines.append(
+            "Environment="
+            + " ".join(
+                f"{name}={LITERAL_ENV[name]}"
+                if name in LITERAL_ENV
+                else f"{name}=${{{name}}}"
+                for name in extra
+            )
+        )
     return {
         "service_description": f"{slug} — {facts['name']} (loopback :{port(slug)})",
         "service_user": service_user(slug),
@@ -209,10 +276,12 @@ def unit_variables(slug: str) -> dict:
         "service_working_directory": current(slug),
         "service_exec_start": facts["run_command"],
         "service_environment": "\n".join(lines),
+        "service_path": RUNTIME_PATH,
         "service_port": port(slug),
         "service_root": root(slug),
         "service_releases": releases(slug),
         "service_current": current(slug),
+        "service_write_paths": " ".join(data_paths(slug)),
         "site_host": "127.0.0.1",
         "site_port": port(slug),
     }

@@ -42,6 +42,20 @@ Run it on a target that serves no routes — `dev.example.com` — with the live
 files copied beside the rendered ones, so a mistake is absorbed by a disposable
 target:
 
+```mermaid
+flowchart TD
+    R["surface.ROUTES"] --> G["caddyfile.render(target)"]
+    G --> C["rendered Caddyfile"]
+    C --> A["caddy adapt on dev — rendered side"]
+    L["live Caddyfile from target"] --> A2["caddy adapt on dev — live side"]
+    A --> J["diff the adapted JSON"]
+    A2 --> J
+    J --> EQ{"Behaviour equal?"}
+    EQ -->|"yes"| OK["render proven equivalent"]
+    EQ -->|"no"| FIX["find the dropped directive — auth, rewrite, encode, headers"]
+    OK -. "then apply" .-> DEP["deploy/caddy.py — reload only on change"]
+```
+
 ```bash
 # on the Mac: render, then stage both sides under identical basenames so that
 # file_server's `hide` entry is comparable

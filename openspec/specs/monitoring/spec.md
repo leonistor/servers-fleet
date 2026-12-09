@@ -144,7 +144,8 @@ outage.
 The fleet SHALL send a periodic message that reports that it is healthy, so that a
 delivery failure and a healthy fleet cannot produce the same inbox. The channel's
 suppression state SHALL be checked on a schedule, because delivery can be disabled
-by a single unsubscribe.
+by a single unsubscribe. The digest SHALL also report what the channel did since the
+previous digest: how many messages were sent and how many duplicates were suppressed.
 
 #### Scenario: A healthy week
 - **WHEN** a week passes with no incident
@@ -154,11 +155,20 @@ by a single unsubscribe.
 - **WHEN** the scheduled check finds the recipient suppressed
 - **THEN** the finding is reported through the fallback recipient
 
+#### Scenario: A week with incidents
+- **WHEN** messages were sent and duplicates were suppressed since the previous digest
+- **THEN** the digest names both counts beside the routes and the last backup age
+
+#### Scenario: The record was lost
+- **WHEN** the sender's record of what it sent cannot be read
+- **THEN** the digest reports the counts as unknown rather than zero, and still sends
+
 ### Requirement: Monitoring never adds a listener to a target
 
-Installing monitoring MUST NOT open an inbound port on any target. A monitored
-target reports outward only, and the customer-facing target carries no monitoring
-daemon beyond the pusher.
+Installing monitoring MUST NOT open a listener reachable from off-host on any target. A monitored
+target reports outward only, and the customer-facing target carries no monitoring daemon beyond the
+pusher. The prober MAY run a loopback-only relay that accepts the prober's own alerts, and every
+such listener SHALL be named where the monitoring install is reviewed rather than inherited.
 
 #### Scenario: A monitored target's listeners
 - **WHEN** the target is observed after the monitoring install
@@ -167,6 +177,10 @@ daemon beyond the pusher.
 #### Scenario: The customer target
 - **WHEN** monitoring is applied to the customer target
 - **THEN** only the pusher and its timer are installed
+
+#### Scenario: The prober's relay
+- **WHEN** the prober's listening set is observed after the install
+- **THEN** the relay is bound to a loopback address and appears in no route the declaration renders
 
 ### Requirement: The assertion is proven against a real failure before the fleet is called monitored
 
@@ -212,3 +226,182 @@ for a target that does not.
 #### Scenario: The prober follows the credential
 - **WHEN** the config is rendered for a fleet of two targets where only one declares the pusher credential
 - **THEN** exactly three heartbeat endpoints exist, all in that target's group
+
+### Requirement: Every message the fleet sends carries one rendered shape
+
+An alert and a digest SHALL be one message carrying both an HTML part and a text part, built from one
+shape: a subject that states the decision, a summary that says what happened and since when, the
+facts a reader needs to act, and a footer naming the cadence, the dedupe window and the next digest's
+due date.
+
+#### Scenario: Both parts, one shape
+- **WHEN** any alert or digest is sent
+- **THEN** the message carries an HTML part and a text part naming the same facts, in the same order
+
+#### Scenario: A value that looks like markup
+- **WHEN** a substituted value contains `<`, `>` or `"` — an upstream error string, for instance
+- **THEN** it is rendered as text, and the body stays well-formed
+
+#### Scenario: The subject is a decision
+- **WHEN** a message is composed
+- **THEN** its subject names the state and the subject of the finding, not the endpoint keys and
+  hostnames the message was derived from
+
+#### Scenario: The footer carries the deadline
+- **WHEN** a digest is sent
+- **THEN** it states the date the next digest is due and that a missing digest means the channel
+  itself is down
+
+#### Scenario: The shape stays light
+- **WHEN** a message is rendered
+- **THEN** it embeds no image, webfont or external stylesheet, and stays far inside the channel's
+  clipping size
+
+### Requirement: The prober's alerts are rendered by the fleet's own code
+
+The prober SHALL hand each triggered alert to a loopback relay rather than to the channel directly,
+and the relay SHALL render the same shape and post it onward. The relay MUST accept only a request
+carrying the fleet's relay token and MUST NOT open a socket reachable from off-host.
+
+#### Scenario: An alert is triggered
+- **WHEN** an endpoint passes its failure threshold
+- **THEN** the relay renders one message with the endpoint's name, its group, its URL and the
+  failing assertion, and posts it to the channel
+
+#### Scenario: A body the relay cannot parse
+- **WHEN** the relay receives a body whose fields are missing or malformed
+- **THEN** it still sends one message, quoting the raw body as the detail, rather than dropping it
+
+#### Scenario: An unauthenticated request
+- **WHEN** a request without the relay token arrives at the relay
+- **THEN** it is refused and no message is sent
+
+#### Scenario: No second dedupe
+- **WHEN** the same failing endpoint is alerted twice inside one hour, and again six hours later
+- **THEN** the channel receives two messages, because the prober's reminder interval decides the
+  second and the relay only collapses a repeat inside the hour
+
+#### Scenario: The relay cannot deliver
+- **WHEN** the channel refuses the relay's request
+- **THEN** the relay answers the prober with an error status so the failure is logged, and it
+  buffers nothing
+
+### Requirement: A push that carries a report is not an outage
+
+A push endpoint's message SHALL distinguish a target that stopped reporting from a target
+that answered. The pushed text SHALL carry a marker as its first token — `report:` when the
+target answered with findings, `failed:` when its own run failed — and a push with no marker
+SHALL mean the endpoint went silent. An alert carrying `report:` MUST NOT be announced as a
+target that is not answering, and MUST NOT direct its reader to a shell.
+
+#### Scenario: A target that stopped reporting
+
+- **WHEN** a push endpoint passes its failure threshold with no marker in its text
+- **THEN** the alarm says the target is not answering, and the first step it names is a
+  shell on that target
+
+#### Scenario: A target that answered with findings
+
+- **WHEN** a push endpoint passes its failure threshold carrying `report:`
+- **THEN** the alarm names the target and what it reported, and names no shell, because
+  the target answered
+
+#### Scenario: A target whose own run failed
+
+- **WHEN** a push endpoint passes its failure threshold carrying `failed:`
+- **THEN** the alarm says the target's run failed and keeps the shell as the first step
+
+#### Scenario: A capture fails
+
+- **WHEN** the pusher's scheduled capture records a failure
+- **THEN** the pushed text is marked `failed:`, so the alarm names the capture rather
+  than an unexplained silence from a target that is answering
+
+#### Scenario: The marker is the first token
+
+- **WHEN** a target's run writes a marker and a message
+- **THEN** the marker is the first token of the pushed text, so the reader and the alarm
+  agree on what kind of message arrived without a second field
+
+### Requirement: The weekly digest reports the watched version pins
+
+The weekly digest SHALL report, for every watched artefact, the pin declared in this
+repository, the newest stable upstream release, and whether the pin is current, behind,
+or unchecked. The comparison SHALL read the pin from the declaration that already owns it
+— a stack's compose tag or an app's `surface.SECURITY` version — and MUST NOT keep a
+second copy. A pre-release MUST NOT be reported as the latest release.
+
+#### Scenario: Every pin is current
+
+- **WHEN** each watched pin equals the newest stable release of its upstream project
+- **THEN** the digest carries a paragraph naming how many pins are current and no table
+
+#### Scenario: A pin is behind
+
+- **WHEN** a watched pin is older than the newest stable release
+- **THEN** the digest names the pin, the latest release and its release page, in a table
+
+#### Scenario: The release feed cannot be read
+
+- **WHEN** the fetch for a watched project fails, times out, or returns no stable release
+- **THEN** that pin is reported as `unchecked` with the reason, and it MUST NOT be reported
+  as current
+
+#### Scenario: A project publishes no releases
+
+- **WHEN** a watched artefact's declaration says it has no release feed, with a reason
+- **THEN** the digest reports it as `unchecked` with that reason, once, and does not retry
+  a feed it does not have
+
+### Requirement: The pin report is informational
+
+A pin that is behind or unchecked MUST NOT change the digest's severity, add an attention
+row, or send a message of its own, because a newer release is a fact to read rather than a
+fault. The weekly digest SHALL remain the positive delivery signal it already is.
+
+#### Scenario: A pin is behind but nothing is broken
+
+- **WHEN** the only finding is a watched pin behind its upstream release
+- **THEN** the digest still reports itself healthy and carries no attention row
+
+### Requirement: A route may declare the path its probes request
+
+A route MAY declare `probe_path`, an absolute path on its host. Every probe of the route —
+the prober's endpoint and the second sender's independent check — SHALL request
+`https://<host><probe_path>`. The prober's endpoint SHALL keep the route's status assertion and
+certificate-expiry condition; the second sender SHALL keep the route's status assertion. A route
+with no `probe_path` SHALL be probed at `https://<host>` as before.
+
+#### Scenario: The probes follow the declaration
+
+- **WHEN** a route declares a probe path
+- **THEN** the prober's endpoint and the second sender's check request `https://<host><path>`
+  and assert the route's status, which is `== 200` when the route declares no other
+
+#### Scenario: A route with no declared path
+
+- **WHEN** a route declares no probe path
+- **THEN** both request `https://<host>`, as they did before this field existed
+
+#### Scenario: A protected root
+
+- **WHEN** a route's root requires authentication and the route declares the upstream's
+  unauthenticated health path
+- **THEN** the probe answers 200 while the app and its container are up, a 502 or a refused
+  connection fails the assertion while they are down, and no credential travels with the request
+
+#### Scenario: The certificate is still watched
+
+- **WHEN** a route declares a probe path
+- **THEN** the prober's certificate-expiry condition is unchanged and still asserted for the
+  hostname
+
+### Requirement: A malformed probe path is refused
+
+Inventory validation SHALL refuse a `probe_path` that is not an absolute path, or that carries
+whitespace, a query or a fragment, rather than rendering a request nobody declared.
+
+#### Scenario: A malformed path is refused
+
+- **WHEN** a route's probe path is relative, or carries whitespace, a query or a fragment
+- **THEN** inventory validation fails and no probe configuration is rendered

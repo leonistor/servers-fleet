@@ -117,3 +117,26 @@ repository could reach a host.
 - **WHEN** an agent reads the installed skill and is asked to deploy
 - **THEN** it plans the build, and requests the deploy from the fleet repository
   rather than connecting to a host
+
+### Requirement: A project declares the one-line description that becomes its app's purpose
+
+A manifest SHALL carry a non-empty `project.description` stating, in one line, what the project is for,
+and onboarding SHALL render it as the purpose on the generated deployment entry. A manifest with no
+description SHALL be refused before anything is written. The description is prose: it MUST NOT be read as
+a target, a hostname, a route, a risk class or a supervision, which remain the fleet's to declare.
+
+#### Scenario: A description is rendered as the purpose
+
+- **WHEN** a manifest declares a description and onboarding renders its declaration
+- **THEN** the generated deployment carries that line as its purpose, and `surface.py --validate` passes
+
+#### Scenario: A manifest with no description
+
+- **WHEN** `onboard.py plan` reads a manifest that carries no description, or an empty one
+- **THEN** it refuses before writing the declaration, naming the field the project owes
+
+#### Scenario: The description lands nowhere else
+
+- **WHEN** the generated declaration is read
+- **THEN** the line appears only as the deployment's purpose, and the entry's target, exposure,
+  supervision, route and captures are what the fleet and the manifest's build contract declare

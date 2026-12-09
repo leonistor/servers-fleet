@@ -1,0 +1,17 @@
+# Generated from surface.py. Report-only: the watch reads, records and posts.
+# Nothing here upgrades, installs or restarts anything on the target.
+[Unit]
+Description=Weekly fleet image watch
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+# The scanner cache beside the runner's state; the runner sets this for its own
+# children too, so a manual run and the timer run share one database.
+Environment=TRIVY_CACHE_DIR=/var/lib/fleet-imagewatch/cache
+# A non-zero exit means a source the scope asked for could not be read — the
+# status records it and the heartbeat below is what makes it loud.
+ExecStart=/usr/local/bin/fleet-imagewatch run --scheduled

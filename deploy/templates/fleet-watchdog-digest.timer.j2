@@ -1,11 +1,13 @@
-# Monday 07:00 local. Persistent=true so a target powered off over the window runs
-# the digest on wake instead of skipping the week; a missed positive signal is the
-# one absence that would look like a healthy fleet.
+# Monday 07:30 local, after the security watch at 07:15 so the digest reads that
+# day's security state rather than the snapshot taken before the upgrade window.
+# Persistent=true so a target powered off over the window runs the digest on wake
+# instead of skipping the week; a missed positive signal is the one absence that
+# would look like a healthy fleet.
 [Unit]
 Description=Send the fleet digest weekly
 
 [Timer]
-OnCalendar=Mon *-*-* 07:00:00
+OnCalendar=Mon *-*-* 07:30:00
 Persistent=true
 Unit=fleet-watchdog-digest.service
 
