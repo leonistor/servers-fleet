@@ -132,9 +132,11 @@ AGPL-3.0. The replica is offered whole; the private fleet is not distributed.
 ## Vocabulary
 
 The docs terminology standard lives in `vocabulary.json`: the fleet's nouns are **target** (retires
-server, machine, box) and **stack** (retires tool); the existing spec gate in
-`tests/test_vocabulary.py` carries the same allow-list into the config, with the doc, runbook,
-skill and onboarding occurrences added as reasoned allow entries. The table below is generated from
+server, machine, box) and **stack** (retires tool). The old hand-written allow-list moved into the
+config, with the doc, runbook, skill and onboarding occurrences added as reasoned allow entries;
+`tests/test_vocabulary.py` and `scripts/vocab-guard.sh` run `vocab check --config vocabulary.json`
+and `vocab table --check AGENTS.md --config vocabulary.json` (the suite test skips when the
+pre-release CLI is absent). The table below is generated from
 the config by `vocab table --write AGENTS.md` and checked by `vocab table --check AGENTS.md`.
 
 | canonical | means | retires | notes |
