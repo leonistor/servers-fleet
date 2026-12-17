@@ -12,7 +12,7 @@ it is the contract, not a suggestion.
 ## Read-only, always allowed
 
 ```
-cd /Users/operator/work/servers
+cd ~/work/servers-fleet
 python3 surface.py                 # targets, routes, deployments, dispositions
 python3 surface.py --validate      # the declaration is internally consistent
 python3 observe.py <target>        # refresh the snapshot (writes only under snapshots/)

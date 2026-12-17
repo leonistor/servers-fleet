@@ -1,0 +1,235 @@
+{
+  "corpus": [
+    "**/*.md"
+  ],
+  "exclude": [
+    "docs/research/**",
+    "openspec/changes/**",
+    "STATUS.md",
+    "AGENTS.md",
+    "vocabulary.json",
+    "**/*.py",
+    "**/*.json",
+    "**/*.yaml",
+    "**/*.yml",
+    "**/*.toml",
+    "**/*.lock",
+    "**/*.png",
+    "**/*.jpg",
+    "**/*.svg",
+    "**/*.html",
+    "**/*.css",
+    "**/*.js",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.sh",
+    "**/*.txt",
+    "**/*.svg"
+  ],
+  "terms": [
+    {
+      "canonical": "target",
+      "means": "one of the fleet's machines declared in surface.py",
+      "retires": [
+        "server",
+        "machine",
+        "box"
+      ],
+      "notes": "server, machine and box stay as English and as software roles; hostnames, pyinfra modules and paths keep them too"
+    },
+    {
+      "canonical": "stack",
+      "means": "a self-hosted compose app directory under stacks/",
+      "retires": [
+        "tool"
+      ],
+      "notes": "tool stays for agent tool calls, MCP tools, software roles and the /srv/tools path"
+    }
+  ],
+  "allow": [
+    {
+      "phrase": "Scenario: A box has an exposed listener and a healthy backup",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A box nobody decided about",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A box stops talking",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A box that runs no pusher",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A home box has no firewall",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A node is not a machine",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: A scratch box claims the role",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The box reboots",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The box was asleep",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The customer box reboots",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The operator's machine is lost",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The scope of a box with no deployments",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The server is observed",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "Scenario: The server's scope is rendered",
+      "reason": "frozen scenario name (D-3)"
+    },
+    {
+      "phrase": "a clone from a machine that does not have the operator's copy",
+      "reason": "English: any computer (D-2)"
+    },
+    {
+      "phrase": "a lost operator machine",
+      "reason": "English: the operator's Mac (D-2)"
+    },
+    {
+      "phrase": "a path on a machine",
+      "reason": "English: a filesystem path, not a fleet noun (D-2)"
+    },
+    {
+      "phrase": "another machine on the LAN",
+      "reason": "English: any LAN device; 'target' would narrow it (D-2)"
+    },
+    {
+      "phrase": "booted as a working machine",
+      "reason": "English: the test-bed base image is not a target (D-2)"
+    },
+    {
+      "phrase": "commits exist on the lost machine",
+      "reason": "English: the operator's Mac (D-2)"
+    },
+    {
+      "phrase": "machine-readable",
+      "reason": "English: a data format, not a machine (D-2)"
+    },
+    {
+      "phrase": "off-box",
+      "reason": "English idiom: not on that machine (D-2)"
+    },
+    {
+      "phrase": "the operator's machine",
+      "reason": "English: the operator's Mac is not a fleet target (D-2)"
+    },
+    {
+      "phrase": "# git-server Specification",
+      "reason": "capability name, an identifier"
+    },
+    {
+      "phrase": "# server-inventory Specification",
+      "reason": "capability name the owner kept (D-1)"
+    },
+    {
+      "phrase": "A clone from the server",
+      "reason": "the git-server role's shorthand"
+    },
+    {
+      "phrase": "SSH-only server",
+      "reason": "software role"
+    },
+    {
+      "phrase": "git server",
+      "reason": "software role"
+    },
+    {
+      "phrase": "git-server",
+      "reason": "software role, naming its own capability"
+    },
+    {
+      "phrase": "recoverable from the server",
+      "reason": "the git-server role's shorthand"
+    },
+    {
+      "phrase": "storefront.example.com",
+      "reason": "hostname literal"
+    },
+    {
+      "phrase": "the operator's own machine",
+      "reason": "English: the operator's Mac (D-2)"
+    },
+    {
+      "phrase": "to the server",
+      "reason": "the git-server role's shorthand"
+    },
+    {
+      "phrase": "/srv/tools",
+      "reason": "the target's directory keeps its former name (D-2)"
+    },
+    {
+      "phrase": "`tool(s)`, `server(s)`, `machine(s)`, `box(es)`",
+      "reason": "the guard listing what it forbids"
+    },
+    {
+      "phrase": "uses `server` as the fleet's noun for a machine",
+      "reason": "the guard's example of a violation"
+    },
+    {
+      "phrase": "`files`, `server`",
+      "reason": "DNS record label in the runbook's zone table, not a fleet noun (hostname)"
+    },
+    {
+      "phrase": "~/work/servers",
+      "reason": "the repository's path literal in commands and templates"
+    },
+    {
+      "phrase": "/srv/git/servers.git",
+      "reason": "the git-server repository path on the target"
+    },
+    {
+      "phrase": "server-inventory",
+      "reason": "capability name the owner kept (D-1)"
+    },
+    {
+      "phrase": "server.shell",
+      "reason": "pyinfra module identifier"
+    },
+    {
+      "phrase": "server.reboot",
+      "reason": "pyinfra module identifier"
+    },
+    {
+      "phrase": "name: servers",
+      "reason": "the skill's registered name keeps the repository name"
+    },
+    {
+      "phrase": "# servers",
+      "reason": "the skill's heading keeps the repository name"
+    },
+    {
+      "phrase": "servers-fleet",
+      "reason": "the repository's directory name"
+    },
+    {
+      "phrase": "tool-stacks",
+      "reason": "retired capability name quoted in the roadmap"
+    }
+  ]
+}

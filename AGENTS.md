@@ -55,7 +55,7 @@ uv run pyinfra inventory.py deploy/<file>.py --dry --diff --json   # a plan
 ```
 
 Read-only means no write to a target. `observe.py` writes a snapshot on the machine that
-ran it, which is local evidence rather than a change on the box.
+ran it, which is local evidence rather than a change on the target.
 
 ## Plans are reviewable
 
@@ -87,7 +87,7 @@ touches an env file: pyinfra echoes commands and diffs at that level.
 
 On non-customer targets, apply to one target first, then the rest. With pyinfra that is
 `--limit <target>`, then a second run without it. `staging.example` is the disposable
-canary: it is a cache and a staging box, and losing it costs one command.
+canary: it is a cache and a staging target, and losing it costs one command.
 
 ## A deploy file does not branch on a fact its own operations can invalidate
 
@@ -128,3 +128,16 @@ openspec/specs/     the capabilities this repository has, as requirements
 ## Licence
 
 AGPL-3.0. The replica is offered whole; the private fleet is not distributed.
+
+## Vocabulary
+
+The docs terminology standard lives in `vocabulary.json`: the fleet's nouns are **target** (retires
+server, machine, box) and **stack** (retires tool); the existing spec gate in
+`tests/test_vocabulary.py` carries the same allow-list into the config, with the doc, runbook,
+skill and onboarding occurrences added as reasoned allow entries. The table below is generated from
+the config by `vocab table --write AGENTS.md` and checked by `vocab table --check AGENTS.md`.
+
+| canonical | means | retires | notes |
+| --- | --- | --- | --- |
+| **target** | one of the fleet's machines declared in surface.py | *server*, *machine*, *box* | server, machine and box stay as English and as software roles; hostnames, pyinfra modules and paths keep them too |
+| **stack** | a self-hosted compose app directory under stacks/ | *tool* | tool stays for agent tool calls, MCP tools, software roles and the /srv/tools path |

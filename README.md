@@ -84,7 +84,7 @@ The suite:
 uv run python -m unittest discover tests
 ```
 
-## What is in the box
+## What is in the repository
 
 ```
 surface.py        the declared surface — the only place a fleet fact lives
